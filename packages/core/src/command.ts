@@ -21,7 +21,20 @@ export interface CommandSpec {
   readonly name: string;
   readonly summary: string;
   readonly params: readonly ParamSpec[];
+  /** Declared time cost, as a bound: `O(log n)`, `O(n + m)`, and so on. */
   readonly complexity?: string;
+  /**
+   * Declared memory cost: how much the operation *writes*, not how large the
+   * structure is.
+   *
+   * A separate field rather than prose in the summary, because it is measured
+   * the same way `complexity` is - against nodes allocated rather than nodes
+   * visited - and the two curves are plotted together. For a persistent
+   * structure this is the number the whole design turns on: an update that
+   * costs `O(log n)` time and `O(log n)` new nodes is sharing everything else,
+   * and that is precisely what makes it persistent rather than copied.
+   */
+  readonly space?: string;
 }
 
 /**
@@ -81,7 +94,12 @@ export function usage(spec: CommandSpec): string {
 export function help(specs: readonly CommandSpec[]): readonly string[] {
   const width = Math.max(0, ...specs.map((s) => usage(s).length));
   return specs.map((s) => {
-    const tail = s.complexity === undefined ? s.summary : `${s.summary}  (${s.complexity})`;
+    // Time, then memory where it is declared: "(O(log n), O(log n) written)".
+    const bounds = [
+      ...(s.complexity === undefined ? [] : [s.complexity]),
+      ...(s.space === undefined ? [] : [`${s.space} written`]),
+    ];
+    const tail = bounds.length === 0 ? s.summary : `${s.summary}  (${bounds.join(', ')})`;
     return `${usage(s).padEnd(width)}  ${tail}`;
   });
 }

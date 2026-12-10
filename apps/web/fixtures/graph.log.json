@@ -1,0 +1,105 @@
+{
+  "plugin": "graph",
+  "why": "the force layout, and a traversal that only highlights",
+  "script": [
+    "build [1 2 2 3 1 3]",
+    "bfs 1",
+    "components"
+  ],
+  "marks": [
+    {
+      "index": 7,
+      "label": "build [1 2 2 3 1 3]"
+    },
+    {
+      "index": 10,
+      "label": "bfs 1"
+    },
+    {
+      "index": 13,
+      "label": "components"
+    }
+  ],
+  "events": [
+    {
+      "kind": "NodeAllocated",
+      "node": 0,
+      "value": 1,
+      "label": "1",
+      "role": "vertex",
+      "slot": "v1",
+      "origin": 0
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 1,
+      "value": 2,
+      "label": "2",
+      "role": "vertex",
+      "slot": "v2",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "e2",
+      "to": 1,
+      "pointer": "link"
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 2,
+      "value": 3,
+      "label": "3",
+      "role": "vertex",
+      "slot": "v3",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 1,
+      "slot": "e3",
+      "to": 2,
+      "pointer": "link"
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "e3",
+      "to": 2,
+      "pointer": "link"
+    },
+    {
+      "kind": "RootsSet",
+      "roots": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 0
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 2
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 0
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 2
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    }
+  ]
+}

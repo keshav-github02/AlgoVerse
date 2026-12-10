@@ -1,0 +1,92 @@
+{
+  "plugin": "stack",
+  "why": "the simplest structure there is, so a change here is never subtle",
+  "script": [
+    "push 1",
+    "push 2",
+    "pop",
+    "peek"
+  ],
+  "marks": [
+    {
+      "index": 2,
+      "label": "push 1"
+    },
+    {
+      "index": 5,
+      "label": "push 2"
+    },
+    {
+      "index": 9,
+      "label": "pop"
+    },
+    {
+      "index": 10,
+      "label": "peek"
+    }
+  ],
+  "events": [
+    {
+      "kind": "NodeAllocated",
+      "node": 0,
+      "value": 1,
+      "label": "s0",
+      "role": "cell",
+      "depth": 0,
+      "slot": "pos:0",
+      "origin": 0
+    },
+    {
+      "kind": "RootsSet",
+      "roots": [
+        0
+      ]
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 1,
+      "value": 2,
+      "label": "s1",
+      "role": "cell",
+      "depth": 1,
+      "slot": "pos:1",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 1,
+      "slot": "below",
+      "to": 0
+    },
+    {
+      "kind": "RootsSet",
+      "roots": [
+        1
+      ]
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "PointerSet",
+      "from": 1,
+      "slot": "below",
+      "to": null
+    },
+    {
+      "kind": "NodeDeleted",
+      "node": 1
+    },
+    {
+      "kind": "RootsSet",
+      "roots": [
+        0
+      ]
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 0
+    }
+  ]
+}

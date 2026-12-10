@@ -76,6 +76,21 @@ export function sceneElements(
   const originOf = new Map<NodeId, number>();
   for (const p of scene.nodes) originOf.set(p.node.id, p.node.group ?? p.node.origin);
 
+  /*
+   * Colour must not be the only thing saying which generation - or which
+   * partition - a node belongs to. So each node also carries that number as a
+   * row of pips along its left edge, which is readable with any colour vision
+   * and in a black-and-white print of the page.
+   *
+   * They appear only when the scene actually has more than one, which is
+   * exactly when hue is carrying meaning. A structure with no history would
+   * otherwise get a pip on every node saying nothing.
+   */
+  const slots = new Set(originOf.values());
+  const marked = slots.size > 1;
+  /** Whether the scene distinguishes partitions rather than generations. */
+  const byGroup = scene.nodes.some((p) => p.node.group !== undefined);
+
   const emphasis = options.emphasis;
   const weights: SceneElement[] = [];
   const arrows: SceneElement[] = [];
@@ -200,6 +215,26 @@ export function sceneElements(
       });
     }
 
+    const slot = originOf.get(node.id) ?? 0;
+    if (marked) {
+      // One pip per slot, counted from one, stacked down the left inside edge.
+      // A count is the one encoding that needs neither colour nor a legend.
+      const count = (slot % PALETTE_SIZE) + 1;
+      const pitch = 4.2;
+      const top = p.y - ((count - 1) * pitch) / 2;
+      for (let i = 0; i < count; i += 1) {
+        children.push({
+          tag: 'rect',
+          attrs: {
+            className: 'av-pip',
+            fill: colour,
+            x: n2(x + 3), y: n2(top + i * pitch - 1.1),
+            width: 2.2, height: 2.2, rx: 1.1,
+          },
+        });
+      }
+    }
+
     return {
       tag: 'g',
       attrs: {
@@ -208,16 +243,24 @@ export function sceneElements(
         role: 'listitem',
         'aria-label': `${node.role} ${node.label}, ` +
           `${node.values === undefined ? `value ${node.value}` : `keys ${node.values.join(', ')}`}` +
-          (node.origin > 0 ? `, from generation ${node.origin}` : ''),
+          // Whichever of the two the colour means, say it in words as well.
+          (marked ? `, ${byGroup ? `group ${slot}` : `from generation ${slot}`}` : '') +
+          (highlight.has(node.id) ? ', visited' : ''),
       },
       children,
     };
   });
 
+  /*
+   * `role="presentation"` on the four wrappers, so the nodes' `listitem` roles
+   * belong to the `list` on the <svg> itself. Without it the list has no
+   * items - a grouping element between the two breaks the pair, and a screen
+   * reader announces an empty list over a canvas full of structure.
+   */
   return [
-    { tag: 'g', attrs: { className: 'av-edges' }, children: edges },
-    { tag: 'g', attrs: { className: 'av-arrows' }, children: arrows },
-    { tag: 'g', attrs: { className: 'av-weights' }, children: weights },
-    { tag: 'g', attrs: { className: 'av-nodes' }, children: nodes },
+    { tag: 'g', attrs: { className: 'av-edges', role: 'presentation' }, children: edges },
+    { tag: 'g', attrs: { className: 'av-arrows', role: 'presentation' }, children: arrows },
+    { tag: 'g', attrs: { className: 'av-weights', role: 'presentation' }, children: weights },
+    { tag: 'g', attrs: { className: 'av-nodes', role: 'presentation' }, children: nodes },
   ];
 }

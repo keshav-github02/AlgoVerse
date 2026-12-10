@@ -9,6 +9,13 @@
  * That fan-out is the point of building it: everything before this had at most
  * two children, so the layout engine's child ordering had only ever been
  * exercised on a synthetic fixture.
+ *
+ * Removing a word is the mirror image, and it is where a trie differs from a
+ * search tree: nothing rebalances, but a node whose last word has gone has no
+ * reason to exist. So the path is copied as far as the word reaches, the
+ * terminal mark is cleared, and the pruning runs back up, stopping the moment
+ * it meets a node that is still a word or still has a branch - which is to say,
+ * stopping at the longest prefix some other word still needs.
  */
 
 import {
@@ -43,12 +50,24 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Create version 0 from a list of words.',
     complexity: 'O(total letters)',
+    space: 'O(total letters)',
     params: [{ name: 'words', kind: 'word-list' }],
   },
   {
     name: 'insert',
     summary: 'Add a word, producing a new version.',
     complexity: 'O(len)',
+    space: 'O(len)',
+    params: [
+      { name: 'version', kind: 'version' },
+      { name: 'word', kind: 'word' },
+    ],
+  },
+  {
+    name: 'remove',
+    summary: 'Take a word out, pruning the prefixes nothing needs any more.',
+    complexity: 'O(len)',
+    space: 'O(len)',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'word', kind: 'word' },
@@ -102,6 +121,7 @@ class Instance implements PluginInstance {
     switch (cmd.name) {
       case 'build': return this.#build(getWordList(cmd, 'words'));
       case 'insert': return this.#insert(getVersion(cmd, 'version'), getWord(cmd, 'word'));
+      case 'remove': return this.#remove(getVersion(cmd, 'version'), getWord(cmd, 'word'));
       case 'contains': return this.#lookup(getVersion(cmd, 'version'), getWord(cmd, 'word'), true);
       case 'count': return this.#lookup(getVersion(cmd, 'version'), getWord(cmd, 'prefix'), false);
       case 'compare': return this.#compare(getVersion(cmd, 'a'), getVersion(cmd, 'b'));
@@ -176,6 +196,45 @@ class Instance implements PluginInstance {
       (existing?.words ?? 0) + (nextId === null ? 1 : child.words - this.#get(nextId).words),
       children, origin, events,
     );
+  }
+
+  /**
+   * The path with `word` taken out of it, or `null` where a node is no longer
+   * needed at all.
+   *
+   * A node earns its place by being a word or by leading to one. Clearing the
+   * terminal mark can cost it both, and then its parent should not point at it
+   * - so the answer from below is "here is the new child" or "there is no
+   * child any more", and the parent acts on it before allocating itself. That
+   * ordering is what stops a pruned branch being written out and abandoned.
+   *
+   * The root is never pruned: an empty trie is still a version, and a version
+   * needs something to be.
+   */
+  #removeFrom(
+    id: NodeId, word: string, at: number, origin: number, events: SimEvent[],
+  ): NodeId | null {
+    const node = this.#get(id);
+    events.push({ kind: 'NodeVisited', node: id });
+    const prefix = word.slice(0, at);
+
+    if (at === word.length) {
+      // The word ended here. What is left is a plain prefix, and only worth
+      // keeping if something below it still is a word.
+      if (node.children.size === 0) return null;
+      return this.#alloc(prefix, false, node.words - 1, node.children, origin, events).id;
+    }
+
+    const letter = word[at] as string;
+    const childId = node.children.get(letter) as NodeId;
+    const rebuilt = this.#removeFrom(childId, word, at + 1, origin, events);
+
+    const children = new Map(node.children);
+    if (rebuilt === null) children.delete(letter);
+    else children.set(letter, rebuilt);
+
+    if (at > 0 && children.size === 0 && !node.terminal) return null;
+    return this.#alloc(prefix, node.terminal, node.words - 1, children, origin, events).id;
   }
 
   #walk(root: NodeId, word: string, visited: NodeId[]): Node | null {
@@ -270,6 +329,45 @@ class Instance implements PluginInstance {
         versions: 1, updates: 1,
         nodesAllocated: this.#nodes.size - before,
         height: Math.max(word.length, 0),
+      },
+    };
+  }
+
+  #remove(v: number, word: string): OperationResult {
+    const root = this.#roots[v];
+    if (root === undefined) {
+      return failed(err('UNKNOWN_VERSION', `Version v${v} does not exist.`, this.#available()));
+    }
+    const found = this.#walk(root, word, []);
+    if (found === null || !found.terminal) {
+      return failed(err('PRECONDITION_FAILED', `"${word}" is not in v${v}.`,
+        `v${v} holds ${this.#get(root).words} word${this.#get(root).words === 1 ? '' : 's'}`));
+    }
+
+    const events: SimEvent[] = [];
+    const version = this.#roots.length;
+    const before = this.#nodes.size;
+    const rebuilt = this.#removeFrom(root, word, 0, version, events);
+    // The root survives by construction, so this is a guard, not a branch.
+    const newRoot = rebuilt as NodeId;
+    this.#roots.push(newRoot);
+    events.push({ kind: 'VersionCommitted', version, roots: [newRoot] });
+    events.push({ kind: 'RootsSet', roots: [...this.#roots] });
+
+    return {
+      ok: true,
+      value: {
+        version, word,
+        allocated: this.#nodes.size - before,
+        // How far the pruning reached: the letters of the word that no other
+        // word needed. Zero means every prefix of it is still in use.
+        pruned: word.length - (this.#nodes.size - before - 1),
+        words: this.#get(newRoot).words,
+      },
+      events,
+      statsDelta: {
+        versions: 1, updates: 1,
+        nodesAllocated: this.#nodes.size - before,
       },
     };
   }

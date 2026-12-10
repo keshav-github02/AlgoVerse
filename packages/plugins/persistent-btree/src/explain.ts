@@ -1,9 +1,10 @@
 /**
  * Why each event happened, in B-tree terms.
  *
- * Splitting is the thing worth narrating. Everything a B-tree does to stay
- * shallow follows from one rule - a node may hold at most ORDER-1 keys - and
- * every sentence here traces back to it.
+ * Splitting and its mirror are the things worth narrating. Everything a B-tree
+ * does to stay shallow follows from two rules - a node may hold at most
+ * ORDER-1 keys, and every node but the root at least half that - and every
+ * sentence here traces back to one of them.
  */
 
 import { getInt, type NodeId, type SceneState, type SimEvent } from '@algoverse/core';
@@ -42,9 +43,20 @@ export const explainBtree: Explainer = (event: SimEvent, ctx: ExplainContext): s
         return `${describe(keys)} holds ${held} key${held === 1 ? '' : 's'}; a node may hold ` +
           `${ORDER - 1} before it has to split.`;
       }
-      if (held === 1 && event.role === 'internal') {
+      if (held === 1 && event.role === 'internal' && command === 'insert') {
         return `${describe(keys)} is a new root. A B-tree only grows taller when the old root ` +
           `splits and its middle key has nowhere to go but upward.`;
+      }
+      if (command === 'erase') {
+        const least = Math.ceil(ORDER / 2) - 1;
+        if (held >= 2 * least && event.role !== 'leaf') {
+          return `${describe(keys)} is the result of a merge: two nodes that were each down to ` +
+            `${least}, joined around the key that used to separate them. Merging is what ` +
+            `removing ${target ?? 'a key'} costs when no neighbour has one to spare.`;
+        }
+        return `${describe(keys)} is rewritten with ${held} key${held === 1 ? '' : 's'}, ` +
+          `because removing ${target ?? 'the key'} passed through it. Every node on the path ` +
+          `is copied, so the earlier version keeps the shape it had.`;
       }
       return `${describe(keys)} is written out with ${held} key${held === 1 ? '' : 's'}, ` +
         `rebuilt because the insert of ${target ?? 'the key'} passed through it.`;
@@ -58,12 +70,18 @@ export const explainBtree: Explainer = (event: SimEvent, ctx: ExplainContext): s
         return `Reading ${describe(keys)}. One node read compares several keys at once, which is ` +
           `why a B-tree is shallow: fan-out does the work.`;
       }
+      if (command === 'erase') {
+        return `Descending through ${describe(keys)} to remove ${target ?? 'the key'}. A key ` +
+          `found here rather than in a leaf is not removed where it sits - the largest key ` +
+          `below and to its left takes its place, which moves the problem down to a leaf.`;
+      }
       return `Descending through ${describe(keys)} towards ${target ?? 'the key'}.`;
     }
 
     case 'NodeReused': {
       const first = firstKeyOf(ctx.after, event.node);
-      return `The subtree starting at ${first ?? '?'} is untouched by this insert, so the ` +
+      const what = command === 'erase' ? 'removal' : 'insert';
+      return `The subtree starting at ${first ?? '?'} is untouched by this ${what}, so the ` +
         `rebuilt parent points at it rather than copying it. A node has up to ${ORDER} children ` +
         `and at most one of them is ever on the path.`;
     }

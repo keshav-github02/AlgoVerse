@@ -58,6 +58,15 @@ function violations(graph: StructureGraph, root: number): string[] {
     const children = kids.get(id) ?? [];
 
     if (keys.length > ORDER - 1) problems.push(`node ${id} holds ${keys.length} keys`);
+    /*
+     * Every node but the root has to be at least half full, which is what
+     * bounds the height and makes the logarithm true. Insertion cannot break
+     * it - splitting produces two halves of a full node - so it went unchecked
+     * until there was a deletion to break it.
+     */
+    if (depth > 0 && keys.length < Math.ceil(ORDER / 2) - 1) {
+      problems.push(`node ${id} holds only ${keys.length} keys, below the minimum`);
+    }
     if (keys.some((k, i) => i > 0 && k <= (keys[i - 1] as number))) {
       problems.push(`node ${id} keys are not sorted`);
     }
@@ -272,11 +281,179 @@ for (let t = 0; t < 25 && firstFailure === ''; t += 1) {
 check('every version holds its keys and stays a valid B-tree', firstFailure === '',
   firstFailure === '' ? `${trials} trials, ${operations} operations` : firstFailure);
 
+/* ── 6b. Deletion ──────────────────────────────────────────────────── */
+
+console.log('\ndeletion');
+
+check('a key removed is a key gone', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5]');
+  run(p, 'erase v0 3');
+  return !(run(p, 'find v1 3').value as { found: boolean }).found
+    && (run(p, 'find v1 4').value as { found: boolean }).found;
+})());
+
+check('and the version it was removed from still has it', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5]');
+  run(p, 'erase v0 3');
+  return (run(p, 'find v0 3').value as { found: boolean }).found;
+})(), 'which is the entire reason the structure is persistent');
+
+check('removing a key that is not there is refused', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3]');
+  return run(p, 'erase v0 9').error?.code === 'PRECONDITION_FAILED';
+})());
+
+check('removing from a version that does not exist is refused', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3]');
+  return run(p, 'erase v7 1').error?.code === 'UNKNOWN_VERSION';
+})());
+
+check('the tree loses a level when the root empties', (() => {
+  /*
+   * The mirror of the only way it gains one. Eight keys at order four is two
+   * levels; delete enough and the root's last separator is taken down into a
+   * merge, leaving it with nothing to separate.
+   */
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6 7 8]');
+  const tall = (run(p, 'find v0 1').value as { height: number }).height;
+  let v = 0;
+  let shrank = false;
+  // Six of the eight: a merge has to reach the root before it can empty it,
+  // and until then every repair is handled a level below.
+  for (const key of [1, 2, 3, 4, 5, 6]) {
+    const r = run(p, `erase v${v} ${key}`).value as { shrank: boolean } | null;
+    if (r === null) return false;
+    if (r.shrank) shrank = true;
+    v += 1;
+  }
+  const short = (run(p, `find v${v} 8`).value as { height: number }).height;
+  return tall > 1 && shrank && short < tall;
+})(), 'the exact mirror of how it gained one');
+
+check('borrowing is preferred to merging', (() => {
+  // A neighbour with a key to spare costs two copied nodes and no height; the
+  // plugin has to reach for that before it reaches for a merge.
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6 7 8 9 10]');
+  let borrowed = 0;
+  let v = 0;
+  for (const key of [1, 2, 3]) {
+    const r = run(p, `erase v${v} ${key}`).value as { borrows: number } | null;
+    if (r === null) return false;
+    borrowed += r.borrows;
+    v += 1;
+  }
+  return borrowed > 0;
+})());
+
+check('deleting every key leaves an empty tree that still answers', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5]');
+  let v = 0;
+  for (const key of [3, 1, 5, 2, 4]) {
+    if (run(p, `erase v${v} ${key}`).error !== null) return false;
+    v += 1;
+  }
+  return keysOf(p, v, 10).length === 0
+    && run(p, `erase v${v} 1`).error?.code === 'PRECONDITION_FAILED';
+})(), 'and refuses to remove anything from it');
+
+check('every node allocated by a deletion is still reachable', (() => {
+  // A merge drops a node and a shrinking root drops another; neither may be
+  // allocated and then abandoned, or the memory story is a lie.
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6 7 8 9]');
+  let v = 0;
+  for (const key of [1, 9, 5, 2, 8]) { run(p, `erase v${v} ${key}`); v += 1; }
+  const g = p.getStructure();
+  const live = new Set<number>();
+  const kids = new Map<number, number[]>();
+  for (const e of g.edges) {
+    const list = kids.get(e.from as unknown as number) ?? [];
+    list.push(e.to as unknown as number);
+    kids.set(e.from as unknown as number, list);
+  }
+  const walk = (id: number): void => {
+    if (live.has(id)) return;
+    live.add(id);
+    for (const k of kids.get(id) ?? []) walk(k);
+  };
+  for (const r of g.roots) walk(r as unknown as number);
+  return g.nodes.every((n) => live.has(n.id as unknown as number));
+})());
+
+console.log('');
+console.log('property test: insert and erase against a sorted set');
+
+const mixedRng = createRng(20_261_211);
+let mixedTrials = 0;
+let mixedOps = 0;
+let mixedFailure = '';
+
+for (let t = 0; t < 30 && mixedFailure === ''; t += 1) {
+  const p = fresh();
+  const start = [...new Set(Array.from({ length: mixedRng.nextInt(2, 14) }, () => mixedRng.nextInt(0, 30)))];
+  run(p, `build [${start.join(' ')}]`);
+  const models: number[][] = [[...start].sort((a, b) => a - b)];
+  mixedTrials += 1;
+
+  for (let op = 0; op < 14 && mixedFailure === ''; op += 1) {
+    const from = mixedRng.nextInt(0, models.length);
+    const model = models[from] as number[];
+    const key = mixedRng.nextInt(0, 30);
+    const erasing = mixedRng.nextInt(0, 2) === 0;
+    mixedOps += 1;
+
+    if (erasing) {
+      if (!model.includes(key)) {
+        if (run(p, `erase v${from} ${key}`).error?.code !== 'PRECONDITION_FAILED') {
+          mixedFailure = `erasing absent ${key} should have been refused`;
+        }
+        continue;
+      }
+      if (run(p, `erase v${from} ${key}`).error !== null) {
+        mixedFailure = `erase v${from} ${key} failed`;
+        break;
+      }
+      models.push(model.filter((k) => k !== key));
+    } else {
+      if (model.includes(key)) continue;
+      if (run(p, `insert v${from} ${key}`).error !== null) {
+        mixedFailure = `insert v${from} ${key} failed`;
+        break;
+      }
+      models.push([...model, key].sort((a, b) => a - b));
+    }
+
+    // Every version, not just the newest: an earlier one changing is the one
+    // failure a persistent structure exists to make impossible.
+    for (let v = 0; v < models.length && mixedFailure === ''; v += 1) {
+      const expected = (models[v] as number[]).join(',');
+      const got = keysOf(p, v, 30).join(',');
+      if (got !== expected) mixedFailure = `v${v}: got [${got}], expected [${expected}]`;
+    }
+    const g = p.getStructure();
+    for (let v = 0; v < g.roots.length && mixedFailure === ''; v += 1) {
+      const broken = violations(g, g.roots[v] as unknown as number);
+      if (broken.length > 0) mixedFailure = `v${v}: ${broken[0] as string}`;
+    }
+  }
+}
+
+check('every version holds its keys and stays a valid B-tree', mixedFailure === '',
+  mixedFailure === '' ? `${mixedTrials} trials, ${mixedOps} operations, all versions re-read each time`
+    : mixedFailure);
+
 /* ── 7. Console session ────────────────────────────────────────────── */
 
 console.log('\nconsole session:\n');
 const session = fresh();
-for (const line of ['build [1 2 3]', 'insert v0 4', 'insert v1 5', 'find v2 5', 'compare v1 v2']) {
+for (const line of ['build [1 2 3 4 5 6]', 'insert v0 7', 'erase v1 4', 'find v2 4', 'compare v1 v2']) {
   const r = run(session, line);
   const out = r.error === null ? JSON.stringify(r.value) : `${r.error.code}: ${r.error.message}`;
   console.log(`      > ${line}\n        ${out}`);

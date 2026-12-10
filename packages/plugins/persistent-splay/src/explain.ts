@@ -36,6 +36,11 @@ export const explainSplay: Explainer = (event: SimEvent, ctx: ExplainContext): s
         return `Key ${event.value} goes in at the root. Every insert splays first, so the newest ` +
           `key is always the shallowest.`;
       }
+      if (command === 'erase') {
+        return `Key ${event.value} is rewritten because removing ${target ?? 'the key'} passed ` +
+          `through it. Erasing does not splay: the path has just been copied, and splaying it ` +
+          `again would throw that copy away.`;
+      }
       if (event.value === target) {
         return `Key ${event.value} arrives at the root - the place a splay tree puts whatever you ` +
           `last touched, on the bet that you will want it again.`;
@@ -51,6 +56,13 @@ export const explainSplay: Explainer = (event: SimEvent, ctx: ExplainContext): s
         return `Checking key ${key ?? '?'} without splaying, so this version is left alone.`;
       }
       if (key === null || target === null) return `Walking the path.`;
+      if (command === 'erase') {
+        return key === target
+          ? `Found key ${target}. It goes, and its two subtrees have to become one - so the ` +
+            `largest key to its left rises to join them, which is the seat with no right child.`
+          : `${target} ${target < key ? 'is below' : 'is above'} ${key}; copying this node on ` +
+            `the way past, so the earlier version keeps it.`;
+      }
       if (key === target) return `Found key ${target}. Now it gets rotated up to the root.`;
       return `${target} ${target < key ? 'is below' : 'is above'} ${key}. Nothing here is ` +
         `balanced - the walk can be long, and splaying is what stops it being long twice.`;
@@ -66,11 +78,17 @@ export const explainSplay: Explainer = (event: SimEvent, ctx: ExplainContext): s
     case 'VersionCommitted': {
       if (event.roots.length === 0) return `Version ${event.version} is empty.`;
       const rootKey = keyOf(ctx.after, event.roots[0] as NodeId);
-      return command === 'access'
-        ? `Version ${event.version} is the tree *after reading it*, now rooted at ` +
+      if (command === 'access') {
+        return `Version ${event.version} is the tree *after reading it*, now rooted at ` +
           `${rootKey ?? '?'}. A lookup made a new version - v${event.version - 1} still has its ` +
-          `old shape, which is what makes the rearrangement visible rather than destructive.`
-        : `Version ${event.version} is complete, rooted at key ${rootKey ?? '?'}.`;
+          `old shape, which is what makes the rearrangement visible rather than destructive.`;
+      }
+      if (command === 'erase') {
+        return `Version ${event.version} is the tree without that key, rooted at ` +
+          `${rootKey ?? '?'}. Nothing was splayed, so the shape is the old one minus a node - ` +
+          `run an access first if you want to watch it rearrange.`;
+      }
+      return `Version ${event.version} is complete, rooted at key ${rootKey ?? '?'}.`;
     }
 
     case 'PointerSet': {

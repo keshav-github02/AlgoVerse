@@ -50,12 +50,14 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Create version 0 from an array.',
     complexity: 'O(n)',
+    space: 'O(n)',
     params: [{ name: 'values', kind: 'int-list' }],
   },
   {
     name: 'add',
     summary: 'Add a delta at one index, producing a new version.',
     complexity: 'O(log n)',
+    space: 'O(log n)',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'index', kind: 'int' },

@@ -197,11 +197,185 @@ for (let t = 0; t < 25 && firstFailure === ''; t += 1) {
 check('every version holds exactly its own words', firstFailure === '',
   firstFailure === '' ? `${trials} trials, ${queries} queries` : firstFailure);
 
+/* ── 5b. Removal ───────────────────────────────────────────────────── */
+
+console.log('\nremoval');
+
+check('a word removed is a word gone', (() => {
+  const p = fresh();
+  run(p, 'build [cat car dog]');
+  run(p, 'remove v0 car');
+  return !has(p, 1, 'car') && has(p, 1, 'cat') && has(p, 1, 'dog');
+})());
+
+check('and the version it was removed from still has it', (() => {
+  const p = fresh();
+  run(p, 'build [cat car dog]');
+  run(p, 'remove v0 car');
+  return has(p, 0, 'car');
+})());
+
+check('removing a word that is not there is refused', (() => {
+  const p = fresh();
+  run(p, 'build [cat]');
+  return run(p, 'remove v0 dog').error?.code === 'PRECONDITION_FAILED';
+})());
+
+check('a prefix of a stored word is not itself a word', (() => {
+  // "ca" is on the path to "cat" but nothing ends there, so it cannot be
+  // removed any more than it can be found.
+  const p = fresh();
+  run(p, 'build [cat]');
+  return run(p, 'remove v0 ca').error?.code === 'PRECONDITION_FAILED';
+})());
+
+check('removing a word keeps the prefixes another word still needs', (() => {
+  /*
+   * "card" goes; "car" and "cat" stay. Only the final "d" was ever used by
+   * "card" alone, so exactly one node should have been dropped and the rest of
+   * the path rewritten.
+   */
+  const p = fresh();
+  run(p, 'build [car card cat]');
+  run(p, 'remove v0 card');
+  return has(p, 1, 'car') && has(p, 1, 'cat') && !has(p, 1, 'card')
+    && countOf(p, 1, 'car') === 1 && countOf(p, 1, 'ca') === 2;
+})());
+
+check('removing a word prunes the prefixes nothing needs', (() => {
+  // "dog" shares nothing with "cat", so its whole path goes with it.
+  const p = fresh();
+  run(p, 'build [cat dog]');
+  run(p, 'remove v0 dog');
+  return countOf(p, 1, 'd') === 0 && countOf(p, 1, 'do') === 0 && countOf(p, 1, 'c') === 1
+    && countOf(p, 0, 'd') === 1;
+})(), 'and leaves the earlier version untouched');
+
+check('a word that is a prefix of another leaves that other alone', (() => {
+  const p = fresh();
+  run(p, 'build [car card]');
+  run(p, 'remove v0 car');
+  return !has(p, 1, 'car') && has(p, 1, 'card') && countOf(p, 1, 'car') === 1;
+})());
+
+check('removing every word leaves an empty trie that still answers', (() => {
+  const p = fresh();
+  run(p, 'build [cat dog]');
+  run(p, 'remove v0 cat');
+  run(p, 'remove v1 dog');
+  return countOf(p, 2, 'c') === 0 && countOf(p, 2, 'd') === 0 && !has(p, 2, 'cat')
+    && run(p, 'remove v2 cat').error?.code === 'PRECONDITION_FAILED';
+})());
+
+check('nothing is allocated and then abandoned', (() => {
+  // Pruning decides whether a node exists *before* it is written out; getting
+  // that order wrong leaves one dead node per pruned letter.
+  const p = fresh();
+  run(p, 'build [cat car card dog doge]');
+  run(p, 'remove v0 card');
+  run(p, 'remove v1 doge');
+  run(p, 'remove v2 dog');
+  const g = p.getStructure();
+  const kids = new Map<number, number[]>();
+  for (const e of g.edges) {
+    const list = kids.get(e.from as unknown as number) ?? [];
+    list.push(e.to as unknown as number);
+    kids.set(e.from as unknown as number, list);
+  }
+  const live = new Set<number>();
+  const walk = (id: number): void => {
+    if (live.has(id)) return;
+    live.add(id);
+    for (const k of kids.get(id) ?? []) walk(k);
+  };
+  for (const r of g.roots) walk(r as unknown as number);
+  return g.nodes.every((n) => live.has(n.id as unknown as number));
+})());
+
+console.log('');
+console.log('property test: insert and remove against a plain set');
+
+/** Total words in a version. `count` needs a prefix, so sum over first letters. */
+const totalOf = (inst: PluginInstance, v: number): number =>
+  [...letters].reduce((sum, c) => sum + countOf(inst, v, c), 0);
+
+const mixRng = createRng(20_261_211);
+const mixWord = (): string =>
+  Array.from({ length: mixRng.nextInt(1, 5) },
+    () => letters[mixRng.nextInt(0, letters.length)] as string).join('');
+
+let mixTrials = 0;
+let mixQueries = 0;
+let mixFailure = '';
+
+for (let t = 0; t < 25 && mixFailure === ''; t += 1) {
+  const p = fresh();
+  const start = [...new Set(Array.from({ length: mixRng.nextInt(1, 7) }, mixWord))];
+  run(p, `build [${start.join(' ')}]`);
+  const models: string[][] = [[...start]];
+  mixTrials += 1;
+
+  for (let op = 0; op < 12 && mixFailure === ''; op += 1) {
+    const from = mixRng.nextInt(0, models.length);
+    const model = models[from] as string[];
+    const word = mixWord();
+    const removing = mixRng.nextInt(0, 2) === 0;
+
+    if (removing) {
+      if (!model.includes(word)) {
+        if (run(p, `remove v${from} ${word}`).error?.code !== 'PRECONDITION_FAILED') {
+          mixFailure = `removing absent "${word}" should have been refused`;
+        }
+        continue;
+      }
+      if (run(p, `remove v${from} ${word}`).error !== null) {
+        mixFailure = `remove v${from} ${word} failed`;
+        break;
+      }
+      models.push(model.filter((w) => w !== word));
+    } else {
+      if (model.includes(word)) continue;
+      if (run(p, `insert v${from} ${word}`).error !== null) {
+        mixFailure = `insert v${from} ${word} failed`;
+        break;
+      }
+      models.push([...model, word]);
+    }
+
+    for (let v = 0; v < models.length && mixFailure === ''; v += 1) {
+      const expected = (models[v] as string[]).slice().sort();
+      // Every word that should be there, and the prefix counts that say
+      // nothing extra is.
+      for (const w of expected) {
+        mixQueries += 1;
+        if (!has(p, v, w)) { mixFailure = `v${v} lost "${w}"`; break; }
+      }
+      mixQueries += 1;
+      if (totalOf(p, v) !== expected.length) {
+        mixFailure = `v${v} total: got ${totalOf(p, v)}, expected ${expected.length}`;
+        break;
+      }
+      for (const prefix of ['a', 'b', 'c', 'd', 'ab', 'ca', 'dd']) {
+        mixQueries += 1;
+        const want = expected.filter((w) => w.startsWith(prefix)).length;
+        if (countOf(p, v, prefix) !== want) {
+          mixFailure = `v${v} count "${prefix}": got ${countOf(p, v, prefix)}, expected ${want}`;
+          break;
+        }
+      }
+    }
+  }
+}
+
+check('every version holds exactly its own words, through both operations',
+  mixFailure === '',
+  mixFailure === '' ? `${mixTrials} trials, ${mixQueries} queries` : mixFailure);
+
 /* ── 6. Console session ────────────────────────────────────────────── */
 
 console.log('\nconsole session:\n');
 const session = fresh();
-for (const line of ['build [cat car card dog]', 'count v0 ca', 'insert v0 care', 'contains v1 care', 'compare v0 v1']) {
+for (const line of ['build [cat car card dog]', 'count v0 ca', 'insert v0 care', 'remove v1 card', 'contains v2 card', 'compare v1 v2']) {
   const r = run(session, line);
   const out = r.error === null ? JSON.stringify(r.value) : `${r.error.code}: ${r.error.message}`;
   console.log(`      > ${line}\n        ${out}`);

@@ -36,6 +36,7 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'push',
     summary: 'Add a value at the end and sift it up.',
     complexity: 'O(log n)',
+    space: 'O(1)',
     params: [{ name: 'value', kind: 'int' }],
   },
   {

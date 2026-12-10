@@ -195,5 +195,73 @@ check('an update folds like any other event, so scrubbing sees it', (() => {
     && t.stateAt(3).nodes.get(0 as NodeId)?.label === 'c';
 })(), 'rewinding an update puts the old label back');
 
+/* -- 7. The fingerprint has to see every drawable field ----------- */
+
+console.log('');
+console.log('the fingerprint, which every other check is only as good as');
+
+/*
+ * Checks 1 and 2 above compare states by fingerprint, so a field the
+ * fingerprint cannot see is a field they cannot test. It is the equality that
+ * the whole of time travel is asserted through, and it was once blind to five
+ * of them: a B-tree node could lose all of its keys between the forward fold
+ * and the backward scrub, a node could change role, depth or group, and an
+ * edge could reverse direction, with every check still reporting a match.
+ *
+ * So each drawable field gets a state that differs in that field alone, and
+ * the fingerprint has to tell the pair apart. This is the check that fails
+ * when a field is added to `SceneNode` and not added to `fingerprint`.
+ */
+const BASE: SimEvent = {
+  kind: 'NodeAllocated', node: 0 as NodeId, value: 1, values: [1, 2],
+  label: 'a', role: 'leaf', depth: 0, slot: 's', origin: 0, group: 0, order: 0,
+};
+const stateOf = (events: readonly SimEvent[]): SceneState => events.reduce(reduce, EMPTY_SCENE);
+const reference = fingerprint(stateOf([BASE]));
+
+const variants: readonly (readonly [string, SimEvent])[] = [
+  ['value', { kind: 'NodeUpdated', node: 0 as NodeId, value: 2 }],
+  ['values', { kind: 'NodeUpdated', node: 0 as NodeId, values: [2, 1] }],
+  ['label', { kind: 'NodeUpdated', node: 0 as NodeId, label: 'b' }],
+  ['role', { kind: 'NodeUpdated', node: 0 as NodeId, role: 'internal' }],
+  ['depth', { kind: 'NodeUpdated', node: 0 as NodeId, depth: 1 }],
+  ['group', { kind: 'NodeUpdated', node: 0 as NodeId, group: 1 }],
+  ['order', { kind: 'NodeUpdated', node: 0 as NodeId, order: 1 }],
+];
+for (const [field, change] of variants) {
+  check(`a change of ${field} alone changes the fingerprint`,
+    fingerprint(stateOf([BASE, change])) !== reference);
+}
+
+// `values` is ordered, so a permutation is a different picture even though the
+// multiset is identical - a B-tree node's keys are sorted and must stay so.
+check('reordering values alone changes the fingerprint',
+  fingerprint(stateOf([BASE, { kind: 'NodeUpdated', node: 0 as NodeId, values: [1, 2] }]))
+  !== fingerprint(stateOf([BASE, { kind: 'NodeUpdated', node: 0 as NodeId, values: [2, 1] }])));
+
+const PAIR: readonly SimEvent[] = [
+  { kind: 'NodeAllocated', node: 0 as NodeId, value: 1, label: 'a', role: 'r', slot: 's', origin: 0 },
+  { kind: 'NodeAllocated', node: 1 as NodeId, value: 2, label: 'b', role: 'r', slot: 't', origin: 0 },
+];
+const pointer = (extra: Partial<Extract<SimEvent, { kind: 'PointerSet' }>>): string =>
+  fingerprint(stateOf([...PAIR,
+    { kind: 'PointerSet', from: 0 as NodeId, slot: 'c', to: 1 as NodeId, ...extra }]));
+
+check('an arrowhead changes the fingerprint', pointer({ directed: true }) !== pointer({}),
+  'direction is drawn, so it has to be compared');
+check('a sideways pointer differs from a tree edge',
+  pointer({ pointer: 'link' }) !== pointer({}));
+check('an edge weight changes the fingerprint', pointer({ weight: 5 }) !== pointer({}));
+
+// And the converse: two states built differently but identical to look at must
+// still agree, or every re-derivation check becomes a false alarm.
+check('the same picture reached two ways fingerprints the same', (() => {
+  const once = stateOf([BASE, { kind: 'NodeUpdated', node: 0 as NodeId, value: 9 }]);
+  const twice = stateOf([BASE,
+    { kind: 'NodeUpdated', node: 0 as NodeId, value: 5 },
+    { kind: 'NodeUpdated', node: 0 as NodeId, value: 9 }]);
+  return fingerprint(once) === fingerprint(twice);
+})());
+
 console.log(`\n${failures === 0 ? 'all checks passed' : `${failures} FAILED`}\n`);
 process.exitCode = failures === 0 ? 0 : 1;

@@ -229,11 +229,195 @@ for (let t = 0; t < 25 && firstFailure === ''; t += 1) {
 check('every version keeps its keys, and reading never loses one', firstFailure === '',
   firstFailure === '' ? `${trials} trials, ${operations} operations` : firstFailure);
 
+/* ── 5b. Erasing ───────────────────────────────────────────────────── */
+
+console.log('\nerasing');
+
+check('a key removed is a key gone', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 5 8 9]');
+  run(p, 'erase v0 5');
+  return keysOf(p, 1, 10).join(',') === '1,2,8,9';
+})());
+
+check('and the version it was removed from still has it', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 5 8 9]');
+  run(p, 'erase v0 5');
+  return keysOf(p, 0, 10).join(',') === '1,2,5,8,9';
+})());
+
+check('removing a key that is not there is refused', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3]');
+  return run(p, 'erase v0 7').error?.code === 'PRECONDITION_FAILED';
+})());
+
+check('removing the root with one empty side allocates nothing at all', (() => {
+  /*
+   * With nothing to its left, the key's right subtree simply moves up - and it
+   * is an existing node, shared entire with the older version. The only
+   * operation here that writes no memory whatsoever.
+   */
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5]');
+  run(p, 'access v0 1');
+  const before = p.getStructure().nodes.length;
+  const r = run(p, 'erase v1 1').value as { allocated: number } | null;
+  return r !== null && r.allocated === 0 && p.getStructure().nodes.length === before;
+})(), 'the surviving side is already the answer');
+
+check('erasing never writes a node the new version does not point at', (() => {
+  /*
+   * The property the textbook two-splay deletion quietly breaks. Measured over
+   * a run rather than asserted once: every version's reachable set, unioned,
+   * has to be every node that exists.
+   */
+  const p = fresh();
+  run(p, 'build [8 3 10 1 6 14 4 7 13]');
+  let v = 0;
+  for (const key of [6, 3, 14, 1, 10]) {
+    run(p, `access v${v} ${key}`);
+    v += 1;
+    run(p, `erase v${v} ${key}`);
+    v += 1;
+  }
+  const g = p.getStructure();
+  const kids = new Map<number, number[]>();
+  for (const e of g.edges) {
+    const list = kids.get(e.from as unknown as number) ?? [];
+    list.push(e.to as unknown as number);
+    kids.set(e.from as unknown as number, list);
+  }
+  const live = new Set<number>();
+  const walk = (id: number): void => {
+    if (live.has(id)) return;
+    live.add(id);
+    for (const k of kids.get(id) ?? []) walk(k);
+  };
+  for (const r of g.roots) walk(r as unknown as number);
+  return g.nodes.every((n) => live.has(n.id as unknown as number));
+})(), 'interleaved with the accesses that do splay');
+
+check('removing every key leaves an empty tree that still answers', (() => {
+  const p = fresh();
+  run(p, 'build [3 1 4 1 5]');
+  let v = 0;
+  for (const key of [1, 3, 4, 5]) {
+    if (run(p, `erase v${v} ${key}`).error !== null) return false;
+    v += 1;
+  }
+  return keysOf(p, v, 10).length === 0
+    && run(p, `erase v${v} 1`).error?.code === 'PRECONDITION_FAILED';
+})(), 'and refuses to remove anything from it');
+
+check('the join keeps the keys in order', (() => {
+  // The two halves are rejoined under the largest key of the left one; get
+  // that wrong and the tree is still a tree but no longer a search tree.
+  const p = fresh();
+  run(p, 'build [10 20 30 40 50 60 70]');
+  run(p, 'erase v0 40');
+  const g = p.getStructure();
+  const root = g.roots[g.roots.length - 1] as unknown as number;
+  const byId = new Map(g.nodes.map((n) => [n.id as unknown as number, n]));
+  const kids = new Map<number, Record<string, number>>();
+  for (const e of g.edges) {
+    const slot = kids.get(e.from as unknown as number) ?? {};
+    slot[e.slot] = e.to as unknown as number;
+    kids.set(e.from as unknown as number, slot);
+  }
+  let ordered = true;
+  const walk = (id: number, low: number, high: number): void => {
+    const node = byId.get(id);
+    if (node === undefined) return;
+    if (node.value <= low || node.value >= high) { ordered = false; return; }
+    const slot = kids.get(id) ?? {};
+    if (slot['left'] !== undefined) walk(slot['left'] as number, low, node.value);
+    if (slot['right'] !== undefined) walk(slot['right'] as number, node.value, high);
+  };
+  walk(root, -Infinity, Infinity);
+  return ordered && keysOf(p, 1, 70).join(',') === '10,20,30,50,60,70';
+})(), 'recomputed from the published graph, not taken on trust');
+
+check('nothing is allocated and then abandoned', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6 7 8]');
+  let v = 0;
+  for (const key of [4, 1, 8, 5]) { run(p, `erase v${v} ${key}`); v += 1; }
+  const g = p.getStructure();
+  const kids = new Map<number, number[]>();
+  for (const e of g.edges) {
+    const list = kids.get(e.from as unknown as number) ?? [];
+    list.push(e.to as unknown as number);
+    kids.set(e.from as unknown as number, list);
+  }
+  const live = new Set<number>();
+  const walk = (id: number): void => {
+    if (live.has(id)) return;
+    live.add(id);
+    for (const k of kids.get(id) ?? []) walk(k);
+  };
+  for (const r of g.roots) walk(r as unknown as number);
+  return g.nodes.every((n) => live.has(n.id as unknown as number));
+})());
+
+console.log('');
+console.log('property test: insert, access and erase against a sorted set');
+
+const mixRng = createRng(20_261_211);
+let mixTrials = 0;
+let mixOps = 0;
+let mixFailure = '';
+
+for (let t = 0; t < 30 && mixFailure === ''; t += 1) {
+  const p = fresh();
+  const start = [...new Set(Array.from({ length: mixRng.nextInt(2, 12) }, () => mixRng.nextInt(0, 25)))];
+  run(p, `build [${start.join(' ')}]`);
+  const models: number[][] = [[...start].sort((a, b) => a - b)];
+  mixTrials += 1;
+
+  for (let op = 0; op < 14 && mixFailure === ''; op += 1) {
+    const from = mixRng.nextInt(0, models.length);
+    const model = models[from] as number[];
+    const key = mixRng.nextInt(0, 25);
+    const choice = mixRng.nextInt(0, 3);
+    mixOps += 1;
+
+    if (choice === 0) {
+      // Reading is a write here, and the keys must survive it unchanged.
+      if (run(p, `access v${from} ${key}`).error !== null) { mixFailure = 'access failed'; break; }
+      models.push([...model]);
+    } else if (choice === 1 && model.includes(key)) {
+      if (run(p, `erase v${from} ${key}`).error !== null) { mixFailure = `erase ${key} failed`; break; }
+      models.push(model.filter((k) => k !== key));
+    } else if (choice === 1) {
+      if (run(p, `erase v${from} ${key}`).error?.code !== 'PRECONDITION_FAILED') {
+        mixFailure = `erasing absent ${key} should have been refused`;
+      }
+      continue;
+    } else {
+      if (model.includes(key)) continue;
+      if (run(p, `insert v${from} ${key}`).error !== null) { mixFailure = 'insert failed'; break; }
+      models.push([...model, key].sort((a, b) => a - b));
+    }
+
+    for (let v = 0; v < models.length && mixFailure === ''; v += 1) {
+      const expected = (models[v] as number[]).join(',');
+      const got = keysOf(p, v, 25).join(',');
+      if (got !== expected) mixFailure = `v${v}: got [${got}], expected [${expected}]`;
+    }
+  }
+}
+
+check('every version holds exactly its own keys, through all three operations',
+  mixFailure === '',
+  mixFailure === '' ? `${mixTrials} trials, ${mixOps} operations` : mixFailure);
+
 /* ── 6. Console session ────────────────────────────────────────────── */
 
 console.log('\nconsole session:\n');
 const session = fresh();
-for (const line of ['build [1 2 3 4 5 6 7]', 'access v0 1', 'access v1 1', 'contains v0 1', 'compare v0 v1']) {
+for (const line of ['build [1 2 3 4 5 6 7]', 'access v0 1', 'erase v1 4', 'contains v2 4', 'compare v1 v2']) {
   const r = run(session, line);
   const out = r.error === null ? JSON.stringify(r.value) : `${r.error.code}: ${r.error.message}`;
   console.log(`      > ${line}\n        ${out}`);

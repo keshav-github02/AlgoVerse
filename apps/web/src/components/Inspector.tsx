@@ -56,6 +56,23 @@ export function Inspector({ state, selected }: {
   );
 }
 
+/**
+ * Nodes standing in a logical position some earlier node already occupied.
+ *
+ * Derived from the replayed scene rather than reported by the plugin, which is
+ * the whole reason it can exist at all: a slot is "the same place in the
+ * structure", so a slot holding more than one node is a position that has been
+ * copied, and counting them needs no algorithm-specific knowledge. It scrubs
+ * with everything else, and a structure with no history simply reports zero.
+ */
+function copiedNodes(state: SceneState): number {
+  const perSlot = new Map<string, number>();
+  for (const n of state.nodes.values()) perSlot.set(n.slot, (perSlot.get(n.slot) ?? 0) + 1);
+  let copies = 0;
+  for (const count of perSlot.values()) copies += count - 1;
+  return copies;
+}
+
 export function Stats({ state, stats }: {
   readonly state: SceneState;
   readonly stats: Statistics;
@@ -63,11 +80,13 @@ export function Stats({ state, stats }: {
   // Deliberately no "memory saved" figure. Computing it needs to know what a
   // full copy would have cost, which only the plugin knows - a generic panel
   // guessing at it would print a confident wrong number.
+  const copied = copiedNodes(state);
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 text-xs">
       <Row k="Live nodes" v={String(state.nodes.size)} accent />
       <Row k="Allocated" v={String(stats.nodesAllocated)} />
-      <Row k="Reused pointers" v={String(stats.nodesReused)} />
+      <Row k="Copied" v={String(copied)} />
+      <Row k="Shared pointers" v={String(stats.nodesReused)} />
       <Row k="Node visits" v={String(stats.nodeVisits)} />
       <Row k="Versions" v={String(state.versions.length)} />
       <Row k="Writes" v={String(stats.updates)} />
@@ -76,3 +95,5 @@ export function Stats({ state, stats }: {
     </dl>
   );
 }
+
+export { copiedNodes };

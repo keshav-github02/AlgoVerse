@@ -65,16 +65,36 @@ function logDescribesStructure(events: readonly SimEvent[], structure: Structure
     const d = byId.get(n.id);
     if (d === undefined) return `node ${String(n.id)} missing from replayed log`;
     // Every drawable field, not just the obvious two: a slot or origin that
-    // disagrees puts the node in the wrong place or the wrong colour.
-    for (const field of ['label', 'value', 'role', 'depth', 'slot', 'origin'] as const) {
+    // disagrees puts the node in the wrong place or the wrong colour, and a
+    // `group` or `order` that disagrees puts it in the wrong partition or the
+    // wrong column.
+    for (const field of ['label', 'value', 'role', 'depth', 'slot', 'origin', 'group', 'order'] as const) {
       if (d[field] !== n[field]) {
         return `node ${String(n.id)} ${field}: log says ${String(d[field])}, structure says ${String(n[field])}`;
       }
     }
+    // `values` is an array, so it needs comparing elementwise rather than by
+    // identity. A B-tree node is the reason this field exists, and without
+    // this line its keys could drift from the log entirely unnoticed.
+    const keysOf = (v: readonly number[] | undefined): string => (v === undefined ? '-' : v.join(','));
+    if (keysOf(d.values) !== keysOf(n.values)) {
+      return `node ${String(n.id)} values: log says [${keysOf(d.values)}], structure says [${keysOf(n.values)}]`;
+    }
   }
 
-  const key = (e: { from: NodeId; to: NodeId; slot: string; reused: boolean }): string =>
-    `${e.from}-${e.slot}->${e.to}${e.reused ? '*' : ''}`;
+  /*
+   * An edge's identity has to include everything drawn from it. Direction,
+   * weight and whether the pointer is part of the hierarchy all change the
+   * picture, so a log that disagrees with the plugin about any of them is a
+   * log that cannot reproduce what the plugin reports.
+   */
+  const key = (e: {
+    from: NodeId; to: NodeId; slot: string; reused: boolean;
+    kind?: 'child' | 'link'; weight?: number; directed?: boolean;
+  }): string =>
+    `${e.from}-${e.slot}->${e.to}${e.reused ? '*' : ''}` +
+    `${(e.kind ?? 'child') === 'link' ? '~' : ''}${e.directed === true ? '!' : ''}` +
+    `${e.weight === undefined ? '' : `@${e.weight}`}`;
   const fromLog = new Set(derived.edges.map(key));
   const fromPlugin = new Set(structure.edges.map(key));
   if (fromLog.size !== fromPlugin.size) {
@@ -86,6 +106,57 @@ function logDescribesStructure(events: readonly SimEvent[], structure: Structure
 
   if (String(derived.roots) !== String(structure.roots)) {
     return `roots differ: log [${derived.roots.join(',')}] vs structure [${structure.roots.join(',')}]`;
+  }
+  return null;
+}
+
+/**
+ * Whether anything in here would not survive being written down.
+ *
+ * Comparing `stringify(parse(stringify(x)))` against `stringify(x)` looks like
+ * a round-trip test and is not one: `JSON.stringify` *drops* functions,
+ * symbols and `undefined` properties rather than failing on them, so both
+ * sides come back equal and the event sails through. It has to be the original
+ * object that is examined, not its shadow.
+ *
+ * Rule two of the architecture is that an event is pure serialisable data -
+ * no functions, closures, class instances, DOM references or object identity.
+ * This is the only thing that enforces it, and saving, sharing and replay all
+ * rest on it.
+ */
+function notPlainData(value: unknown, path = 'events'): string | null {
+  if (value === null) return null;
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return null;
+    case 'number':
+      // NaN and the infinities all come back as null, so a log containing one
+      // does not replay to what it was.
+      return Number.isFinite(value) ? null : `${path} is ${String(value)}, which JSON cannot carry`;
+    case 'bigint':
+    case 'function':
+    case 'symbol':
+    case 'undefined':
+      return `${path} is a ${typeof value}, which JSON drops silently`;
+    default:
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const bad = notPlainData(value[i], `${path}[${i}]`);
+      if (bad !== null) return bad;
+    }
+    return null;
+  }
+  const proto = Object.getPrototypeOf(value as object);
+  if (proto !== Object.prototype && proto !== null) {
+    // A Map, a Date, a class instance: each serialises to something that is
+    // not itself, so replay would rebuild a different thing.
+    return `${path} is a ${(value as object).constructor?.name ?? 'class instance'}, not a plain object`;
+  }
+  for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+    const bad = notPlainData(inner, `${path}.${key}`);
+    if (bad !== null) return bad;
   }
   return null;
 }
@@ -139,8 +210,8 @@ export function runConformance(
   add('operations emit events', run.events.length > 0, `${run.events.length} events`);
 
   // 4. Events are plain data
-  const cycled = JSON.stringify(JSON.parse(JSON.stringify(run.events)));
-  add('events survive a JSON round trip', cycled === JSON.stringify(run.events));
+  const impure = notPlainData(run.events);
+  add('events survive a JSON round trip', impure === null, impure ?? `${run.events.length} events`);
 
   // 5. The log fully describes the structure
   const mismatch = logDescribesStructure(run.events, inst.getStructure());

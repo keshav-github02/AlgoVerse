@@ -1,0 +1,166 @@
+{
+  "plugin": "persistent-btree",
+  "why": "a node holding several keys at once",
+  "script": [
+    "build [1 2 3 4 5]",
+    "insert v0 6",
+    "find v1 4"
+  ],
+  "marks": [
+    {
+      "index": 7,
+      "label": "build [1 2 3 4 5]"
+    },
+    {
+      "index": 16,
+      "label": "insert v0 6"
+    },
+    {
+      "index": 18,
+      "label": "find v1 4"
+    }
+  ],
+  "events": [
+    {
+      "kind": "NodeAllocated",
+      "node": 0,
+      "value": 1,
+      "values": [
+        1,
+        2
+      ],
+      "label": "leaf",
+      "role": "leaf",
+      "slot": "k1",
+      "origin": 0,
+      "order": 1
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 1,
+      "value": 4,
+      "values": [
+        4,
+        5
+      ],
+      "label": "leaf",
+      "role": "leaf",
+      "slot": "k4",
+      "origin": 0,
+      "order": 4
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 2,
+      "value": 3,
+      "values": [
+        3
+      ],
+      "label": "2 ways",
+      "role": "internal",
+      "slot": "k3",
+      "origin": 0,
+      "order": 3
+    },
+    {
+      "kind": "PointerSet",
+      "from": 2,
+      "slot": "c0",
+      "to": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 2,
+      "slot": "c1",
+      "to": 1
+    },
+    {
+      "kind": "VersionCommitted",
+      "version": 0,
+      "roots": [
+        2
+      ]
+    },
+    {
+      "kind": "RootsSet",
+      "roots": [
+        2
+      ]
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 2
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 3,
+      "value": 4,
+      "values": [
+        4,
+        5,
+        6
+      ],
+      "label": "leaf",
+      "role": "leaf",
+      "slot": "k4",
+      "origin": 1,
+      "order": 4
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 4,
+      "value": 3,
+      "values": [
+        3
+      ],
+      "label": "2 ways",
+      "role": "internal",
+      "slot": "k3",
+      "origin": 1,
+      "order": 3
+    },
+    {
+      "kind": "PointerSet",
+      "from": 4,
+      "slot": "c0",
+      "to": 0
+    },
+    {
+      "kind": "NodeReused",
+      "node": 0,
+      "by": 4
+    },
+    {
+      "kind": "PointerSet",
+      "from": 4,
+      "slot": "c1",
+      "to": 3
+    },
+    {
+      "kind": "VersionCommitted",
+      "version": 1,
+      "roots": [
+        4
+      ]
+    },
+    {
+      "kind": "RootsSet",
+      "roots": [
+        2,
+        4
+      ]
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 4
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 3
+    }
+  ]
+}

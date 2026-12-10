@@ -175,6 +175,10 @@ class Instance implements PluginInstance {
       queue.push(child);
       events.push({
         kind: 'PointerSet', from: child, slot: 'fail', to: ROOT, pointer: 'link', directed: true,
+        // Every other failure link is labelled with how deep it lands, and a
+        // depth of zero is a label too: leaving it off here drew these edges
+        // bare in the replayed picture and numbered in the plugin's own.
+        weight: this.#get(ROOT).depth,
       });
     }
 

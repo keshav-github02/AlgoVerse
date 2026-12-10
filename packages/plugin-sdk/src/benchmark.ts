@@ -35,8 +35,17 @@ export interface Measurement {
 export interface BenchmarkResult {
   readonly command: string;
   readonly declared: string | null;
+  /** The declared memory bound, where the command states one. */
+  readonly declaredSpace: string | null;
   readonly measurements: readonly Measurement[];
-  /** Probes that did not run - a benchmark describing itself wrongly. */
+  /**
+   * Probes that did not run - a benchmark describing itself wrongly.
+   *
+   * Counted in probes, never in sizes, so the number means one thing. Anything
+   * above zero is a bug in the plugin's benchmark, not a property of the
+   * structure, and the application says so rather than quietly drawing a
+   * shorter curve.
+   */
   readonly skipped: number;
 }
 
@@ -47,7 +56,9 @@ export function runBenchmark(
   const benchmark = plugin.benchmark;
   if (benchmark === undefined) return null;
 
-  const declared = plugin.commands.find((c) => c.name === benchmark.command)?.complexity ?? null;
+  const spec = plugin.commands.find((c) => c.name === benchmark.command);
+  const declared = spec?.complexity ?? null;
+  const declaredSpace = spec?.space ?? null;
   const measurements: Measurement[] = [];
   let skipped = 0;
 
@@ -57,17 +68,21 @@ export function runBenchmark(
     const rng: Rng = createRng(seed);
     const inst = plugin.createInstance({ rng });
 
+    const probes = benchmark.probes(n);
+
     let usable = true;
     for (const line of benchmark.setup(n)) {
       const parsed = parseCommand(line, plugin.commands);
       if (!parsed.ok || !inst.execute(parsed.command).ok) { usable = false; break; }
     }
-    if (!usable) { skipped += 1; continue; }
+    // A setup that will not run takes every probe of that size with it, and
+    // `skipped` counts probes - so it is charged for all of them, once.
+    if (!usable) { skipped += probes.length; continue; }
 
     let visits = 0;
     let allocations = 0;
     let counted = 0;
-    for (const line of benchmark.probes(n)) {
+    for (const line of probes) {
       const parsed = parseCommand(line, plugin.commands);
       if (!parsed.ok) { skipped += 1; continue; }
       const result = inst.execute(parsed.command);
@@ -78,10 +93,12 @@ export function runBenchmark(
       }
       counted += 1;
     }
-    if (counted === 0) { skipped += 1; continue; }
+    // Every probe here has already been counted one by one; adding the size
+    // again would charge a single bad probe twice.
+    if (counted === 0) continue;
 
     measurements.push({ n, visits: visits / counted, allocations: allocations / counted });
   }
 
-  return { command: benchmark.command, declared, measurements, skipped };
+  return { command: benchmark.command, declared, declaredSpace, measurements, skipped };
 }

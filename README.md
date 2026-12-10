@@ -22,11 +22,20 @@ Requires Node 22.18 or newer. Packages run directly as TypeScript with no build 
 application is bundled.
 
 In the app: choose a structure on the left, type a command below the canvas, then scrub the
-timeline at the top. `Space` plays and pauses, arrow keys step, `Shift` with them jumps operation to
-operation. Click a node to inspect it. Tick **quiz** to be asked what the algorithm does next at
-points in what you have run. Where a structure has challenges, tick **challenge** to be shown a
-target and rebuild it within a budget of commands. Every frame is reconstructed from the event log rather than
-read out of the plugin, so scrubbing backwards shows what a node *was*, not what it became.
+timeline at the top. `Space` plays and pauses, arrow keys step, `Shift` with them jumps operation
+to operation. Drag the canvas to pan and scroll to zoom - a structure with many versions is wider
+than any panel - or press **fit** to frame the whole thing.
+
+Click a node to inspect it, or `Tab` into the canvas and walk it with the arrow keys: `Enter`
+selects, `Escape` clears, and walking to a node that is off-screen brings the camera with it.
+Nothing on the canvas is distinguished by colour alone - the pips down a node's left edge count
+which generation or partition it belongs to.
+
+Tick **quiz** to be asked what the algorithm does next at points in what you have run. Where a
+structure has challenges, tick **challenge** to be shown a target and rebuild it within a budget
+of commands. Tick **cost** to see an operation's measured time and memory against what it claims.
+Every frame is reconstructed from the event log rather than read out of the plugin, so scrubbing
+backwards shows what a node *was*, not what it became.
 
 `pnpm demo` writes the same thing to a standalone page with no server, at `demo/index.html`.
 
@@ -57,7 +66,7 @@ Four packages, split along the seams that actually matter:
 | `core` | Event types, event log, pure reducer, keyframes, playback, command parser, layout, seeded RNG | working |
 | `plugin-sdk` | The algorithm plugin contract, plus a conformance kit every plugin runs | working |
 | `plugins/*` | One package per algorithm or data structure | 31 structures, from segment tree to suffix trees |
-| `renderer` | Turns a positioned scene into pixels. Knows nodes, edges, camera - nothing else | SVG working |
+| `renderer` | Turns a positioned scene into pixels. Knows nodes, edges, camera - nothing else | SVG working, with pan and zoom |
 
 Plus `apps/web`, the application shell: sidebar, canvas, console, inspector, statistics, and the playback timeline.
 
@@ -86,7 +95,7 @@ algoverse/
 │   ├── renderer/
 │   └── plugins/
 ├── docs/
-└── spike/                   throwaway prototypes, deleted once superseded
+└── spike/                   early prototypes, kept as evidence for the architecture record
 ```
 
 ## Roadmap
@@ -100,6 +109,7 @@ algoverse/
 | 5 | Strings - suffix array, KMP, the Z algorithm, Rabin-Karp, Aho-Corasick, the suffix automaton and the suffix tree - **complete** |
 | 6 | Heavy-light decomposition, Euler tour tree, Li Chao tree, link-cut tree, wavelet tree and merge sort tree - **complete** |
 | Learning | Quiz mode, derived from the event log for every structure; challenge mode, with targets for the BST, AVL, red-black, segment tree and trie; plus a binary heap - **complete** |
+| Finishing | Deletion for the B-tree, B+ tree, splay tree and trie; a camera; keyboard navigation of the canvas, and redundant encoding for everything colour was saying alone; measured memory cost beside measured time; golden event logs - **complete** |
 
 Phase 1 also ships a deliberately trivial second plugin. One plugin proves nothing about an
 abstraction; two expose most of its leaks.
@@ -118,10 +128,10 @@ Deliberately not yet adopted, to keep the dependency surface honest:
 | Vitest | The `check` scripts run in under a second with no runner |
 | Playwright | Worth adding once the interface stops changing weekly |
 | shadcn/ui | Only a handful of controls exist so far |
-| D3 | Layout is hand-written; `d3-hierarchy` becomes worthwhile at force-directed graphs |
+| D3 | Layout is hand-written and stayed that way. `d3-hierarchy` cannot express the per-slot fanning that keeps versions of one node aligned, and `d3-force` is seeded where every picture here must be reproducible from a link |
 
-Phase 1 runs entirely in the browser. A session autosaves to local storage, and **share** puts the
-whole thing in a link - the commands, not the structure, so replaying restores the full timeline. A
+Everything runs in the browser. A session autosaves to local storage, and **share** puts the whole
+thing in a link - the commands, not the structure, so replaying restores the full timeline. A
 backend arrives only when accounts or collaboration require one.
 
 ## Contributing
@@ -134,14 +144,23 @@ property tests that check a structure against a naive reference model over rando
 sequences.
 
 ```
-pnpm check     typecheck, then every plugin's own check file - 42 of them
-pnpm demo      regenerate demo/index.html, and warn about layouts that drop edges
+pnpm check     typecheck, then every package's check files - 46 of them, 31 of those plugins
+pnpm demo      regenerate demo/index.html, and fail on layouts that drop edges
 pnpm build     compile the application
 pnpm hooks     enable the pre-commit hook that refuses conflict markers
 ```
 
-`pnpm check` is what CI runs, on Node 22 and 24. It is the only thing in the repository that can
-tell you a red-black tree is unbalanced, so it is worth running before pushing rather than after.
+`pnpm check` is what CI runs, on Node 22 and 24, followed by `pnpm build` and `pnpm demo`. It is
+the only thing in the repository that can tell you a red-black tree is unbalanced, so it is worth
+running before pushing rather than after.
+
+Golden event logs live in `apps/web/fixtures`. A diff there is a change to what someone will see
+on the canvas, which is the one kind of regression a property test cannot notice; read it, and if
+it is intended, `UPDATE_GOLDEN=1 node apps/web/src/golden.check.ts` records it.
+
+`render.check.ts` is the one check that needs a bundler: it builds the component tree, renders it
+and reads the markup, because nothing else would notice a component that throws or a panel that
+renders nothing.
 
 Requires Node 22.18 or newer. The check files are run as `node file.ts` with no flags, and 22.18
 is the first version that strips types without being asked to.

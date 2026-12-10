@@ -60,8 +60,9 @@ authoring cost of every plugin, and a single incorrect inverse produces state co
 only shows up after a specific sequence of steps. Re-derivation cannot drift, because there is
 only one code path.
 
-Keyframes are full state snapshots taken every *K* steps (start with `K = 50`, tune later) so
-scrubbing to an arbitrary step is bounded work rather than replaying from zero.
+Keyframes are full state snapshots taken every *K* steps - `K = 32`, measured rather than
+guessed; see [Open questions](#13-open-questions) - so scrubbing to an arbitrary step is bounded
+work rather than replaying from zero.
 
 This one mechanism delivers step-back, timeline scrubbing, replay, save/load, and version
 comparison. Any feature that seems to need its own state history is a sign something bypassed
@@ -1438,9 +1439,16 @@ Two residual compromises, both recorded rather than fixed:
   "pushes and pops". This holds for now; plugin-declared statistics are the eventual fix.
 
 `plugin-sdk` exports a conformance kit. It is handed a plugin and a script of command strings and
-derives the rest - it names no command. Fifteen checks cover metadata, spec well-formedness,
-JSON round-tripping of events and serialised state, determinism across fresh instances, `reset`,
-declared challenges that must build a non-empty target, and error-versus-throw behaviour.
+derives the rest - it names no command. Sixteen checks cover metadata, spec well-formedness,
+serialisability of events and of saved state, determinism across fresh instances, `reset`,
+reachability of everything allocated, declared challenges that must build a non-empty target, and
+error-versus-throw behaviour.
+
+The kit itself is checked, by `plugin-sdk`'s own `sdk.check.ts`, against plugins written to be
+wrong in one specific way each - one that writes without saying so, one that strands a node, one
+that throws where an error belongs, one whose answer changes between runs. Each has to fail its
+own check and no other. A conformance check that silently always passed would take the whole
+repository's defence with it, and nothing else would notice.
 
 The one that carries the most weight:
 
@@ -1455,6 +1463,156 @@ The probe for error handling is also derived rather than written: for every comm
 `version` parameter, the kit synthesises a call against `v999` and requires an `ok: false` result
 rather than an exception.
 
+### What the fingerprint could not see
+
+Every claim about time travel in this document rests on one function. `fingerprint` turns a scene
+into a string, and the re-derivation checks compare two of those strings: `state(N)` walked
+forward against `state(N)` scrubbed backward. A field the fingerprint leaves out is a field those
+checks cannot test, and for a long time it left out five.
+
+It carried value, label, slot, origin, pointers, reuse counts and visit counts. It did not carry
+`values` - the several keys a B-tree node holds - nor `role`, `depth`, `group` or `order`, nor
+whether an edge was directed. So a B-tree node could lose every key it had between the two
+routes; a node could change which partition it belonged to, or which column; an arrow could
+reverse. Each of those changes the picture, none of them changed the string, and every check in
+the repository reported a match.
+
+Nothing was actually broken - adding the missing fields turned nothing red - and that is the
+uncomfortable part. The checks had been passing for the wrong reason, and would have gone on
+passing through any of those bugs. What stops it recurring is not the fix but the check that came
+with it: each drawable field now gets a pair of states differing in that field alone, and the
+fingerprint has to tell them apart. Add a field to `SceneNode` without adding it to `fingerprint`
+and that check fails immediately.
+
+The rule, written where someone adding a field will read it: **if it can be drawn, it has to be
+in the fingerprint** - or there has to be a stated reason it cannot.
+
+### Four bugs the kit found the moment it was allowed to
+
+The conformance check that compares the replayed log against `getStructure()` had the same shape
+of hole. It compared `label`, `value`, `role`, `depth`, `slot` and `origin`, and an edge by its
+two ends, its slot name and whether it was reused. It did not compare `values`, `group` or
+`order` on a node, nor an edge's weight, direction, or whether it was a tree edge at all.
+
+Widening it to everything that is drawn turned four plugins red, and every one of them was a real
+defect that the application was showing to users:
+
+- **Euler tour tree.** `getStructure()` coloured each entry by which tree it belonged to - the
+  plugin's own comment calls that "exactly the question `connected` answers" - and the event log
+  never mentioned it. The picture is replayed from the log, so the colouring the whole structure
+  exists to show reached the screen from nowhere, which is to say it did not. Linking two trees
+  recolours one of them wholesale, so the grouping is now recomputed after every change and the
+  entries that moved are written to the log.
+- **Fenwick range tree.** Same shape, with `order` instead of `group`, and a worse consequence.
+  Layout takes its indexed path only when *every* node declares an order; the plugin declared one
+  and the log did not, so the two arrays were drawn as a tree rather than as columns. The
+  document had already written down why that field exists - "a Fenwick cell's place is its index,
+  not where a walk happens to reach it" - and the plugin was failing to say so in the one place
+  that is read.
+- **Seven search trees.** Every one of the persistent trees declares `order: node.key`, because a
+  search tree reads left to right by key whatever its shape, and none of the seven put it in the
+  log. They were all being laid out by the generic parent-centring path instead.
+- **Aho-Corasick.** Every failure link is labelled with how deep it lands, except the links from
+  the first level, which land at depth zero - and zero was simply left off. A weight of zero is a
+  label too, so the plugin drew them numbered and the replay drew them bare.
+
+The lesson is not that four plugins were careless. It is that `getStructure()` and the event log
+are two descriptions of the same thing, and anything the check does not compare is free to
+disagree. The fix in each case was one or two lines; finding them took widening one function.
+
+### A camera, eventually
+
+The renderer's own header had claimed it knew about a camera since the first commit. It did not,
+and for most of the project that cost nothing, because most structures fit.
+
+Then the layout section measured what the widest case actually comes to: sixty-four elements
+across thirty-two versions lays out about 7 500 pixels wide. The canvas pinned its `viewBox` to
+the whole scene and scaled that to the panel, so those 7 500 pixels arrived inside roughly 600 -
+node boxes a few pixels across, with no way in. `overflow: auto` could not help, because the
+picture already fitted; it had simply become unreadable. The section that measured the width
+noted the problem and called it "a camera concern, not a correctness one", which was true and
+also the end of the matter for some months.
+
+The camera is a centre and a zoom, in the renderer, with no knowledge of anything above it. Three
+decisions are worth recording:
+
+- **Every operation returns a new camera.** It is a value, not an object with methods, so it can
+  sit in React state, be compared for equality, and be serialised the day a shared link wants to
+  carry a viewpoint.
+- **Zoom holds its anchor.** Wheel-zoom moves the view towards whatever is under the pointer
+  rather than towards the middle, which is the difference between a camera and a slider. Written
+  out, the property is that the scene point beneath a given viewport point is the same before and
+  after, and it is asserted that way rather than by eye.
+- **The clamp keeps the view overlapping the scene, not containing it.** Containing it is
+  impossible when zoomed in and pointlessly restrictive when zoomed out. Overlap by a quarter of
+  the smaller dimension means there is always something in front of you and always a way back,
+  and the interval it defines is never empty.
+
+`fit` deliberately refuses to magnify past 1:1. A stack of three nodes blown up to fill a
+widescreen panel reads as a mistake, and every structure opening at the same scale is what makes
+two of them comparable at a glance.
+
+Writing the checks first was worth it: six of the nineteen failed on the first run, including a
+zoom floor that could not reach the very case the camera existed for, and a clamp whose interval
+collapsed to a point and pinned the view to the centre of the scene.
+
+### Four structures that could only grow
+
+The B-tree's header said it plainly: "Deletion is not implemented. Removing from a B-tree needs
+borrowing and merging between siblings, which is a good deal more intricate than the rest of this
+plugin, and a wrong version of it would be worse than an absent one." That was an honest call at
+the time, and the same gap had quietly spread: the B+ tree, the splay tree and the trie could all
+insert and none of them could remove, while the BST, AVL, red-black and treap could. A reader
+comparing two balanced trees found one of them half-finished.
+
+All four can now delete, and the interesting part is that each needed a different idea.
+
+- **B-tree.** Borrow from a neighbour that can spare a key, merge with one that cannot, and let
+  the repair walk back up; a merge that reaches the root and empties it is the exact mirror of a
+  split that reaches the root and raises it. A key in an internal node is never removed where it
+  sits - its predecessor takes the seat, and the problem becomes a leaf deletion.
+- **B+ tree.** The same, split two ways, because a separator here is a signpost rather than data.
+  At leaf level the separator is recomputed rather than rotated through, and a leaf merge drops it
+  entirely. A separator equal to a key that has gone is left exactly where it is: "everything from
+  here rightwards" stays true of a key that is no longer there.
+- **Splay tree.** This is the one that taught something. Textbook splay deletion is two splays -
+  bring the key up, then splay the left half for its largest to make a seat for the right half.
+  In a persistent tree that is wrong, and wrong invisibly: the first splay copies the path and the
+  second rewrites most of that copy, leaving the first unreachable. Measured on eight keys, five
+  nodes written and two of them already garbage. The two passes are fused into one descent
+  instead, and the cost of that choice - erasing is `O(height)`, not amortised `O(log n)` - is
+  declared rather than hidden.
+- **Trie.** Nothing rebalances, but a node whose last word has gone has no reason to exist. The
+  pruning runs back up and stops at the longest prefix some other word still needs. The subtlety
+  is ordering: decide whether a node survives *before* writing it out, or every pruned letter
+  leaves a dead node behind.
+
+Three of the four hit the same trap from different directions, and it is the trap persistence
+sets for anything that restructures: **allocate once, after you know what you are allocating.**
+The B-tree and B+ tree pass a node's contents up to the parent rather than a node, so a borrow or
+a merge replaces something that was never written. The splay tree fuses two passes for the same
+reason. Each of the four is checked for it explicitly - every node that exists must be reachable
+from some version's root - because the memory story is the entire point of these structures and
+a leak in it is a lie rather than an inefficiency.
+
+### Space, which was half of a claim
+
+Deviation 8 says time and space complexity were split into declared and measured. Half of that
+was true: a command declared its time bound, the benchmark counted nodes visited, and the chart
+plotted one against the other. Nothing declared a space bound and nothing plotted one, which left
+a user able to see that a segment tree query is `O(log n)` and unable to see that an update costs
+`O(log n)` *new nodes* - the single most important fact about a persistent structure, and the
+reason it is worth building one.
+
+`CommandSpec` now carries `space` beside `complexity`, the benchmark already counted allocations,
+and the two are fitted the same way. A command that allocates nothing has no memory curve at all
+rather than a flat line: a row of zeros fits every growth class equally well, and drawing it as a
+result would be a confident claim about a measurement nobody made.
+
+Declaring it immediately caught a disagreement the plugin had with itself: the splay tree's
+`access` declares `O(log n) amortised` in time and had been given `O(height)` in memory, which is
+the same path copied - the two cannot differ.
+
 ---
 
 ## 4. Layering
@@ -1465,7 +1623,7 @@ Three layers, not two.
 | --- | --- | --- |
 | Plugin | Semantic structure: nodes with roles, edges, a layout hint | Pixels, coordinates, colours |
 | `core/layout` | Coordinates, from structure + layout hint | What algorithm produced the structure |
-| `renderer` | Drawing, camera, animated transitions | Both of the above |
+| `renderer` | Drawing, camera, transitions | Both of the above |
 
 Layout hints are a closed set: `tree | dag | force | linear | grid`. The plugin says "this is a
 DAG"; layout decides where things go.
@@ -1509,8 +1667,10 @@ Linear in both, with no overlap at any size - verified rather than reasoned. Six
 across thirty-two versions is wide enough to need panning, but that is a camera concern, not a
 correctness one, and the earlier plan to cap displayed versions can be dropped.
 
-`force` is a placeholder: deterministic ring placement with no relaxation. It must be replaced
-before the graph phase.
+`force` was a placeholder - deterministic ring placement with no relaxation - until the graph
+phase needed it to be real. It is now a fixed-iteration Fruchterman-Reingold simulation with a
+separation pass after it, seeded in id order rather than at random so the same graph always draws
+the same picture. See [Phase 4 begins, and the placeholder goes](#phase-4-begins-and-the-placeholder-goes).
 
 ### Rendering
 
@@ -1523,20 +1683,45 @@ one React component per node. AlgoVerse needs author-controlled layout, many sim
 animated transitions driven by its own clock, and eventually hundreds of nodes. DOM-per-node
 does not get there, and the migration cost rises with every phase.
 
-D3 is used for layout math only - `d3-hierarchy`, `d3-force`. It never owns the DOM.
+**No D3, in the end.** The plan was `d3-hierarchy` and `d3-force` for layout math only, never
+owning the DOM, and neither was adopted. `d3-hierarchy` does not express the per-slot fanning
+that keeps several versions of one node aligned, which is the thing the persistent structures
+needed most; and `d3-force` is iterative and seeded, where every picture here has to be
+reproducible from a shared link. Both layouts are hand-written in `core/layout.ts` and together
+come to a few hundred lines. The dependency is still worth taking the day a layout needs
+something genuinely hard.
 
-Animation is one `requestAnimationFrame` loop reading the playback clock and interpolating.
-Spring libraries animate on their own schedule, which is incompatible with frame-accurate
-scrubbing; Framer Motion is fine for interface chrome and absent from the canvas.
+Animation is CSS transitions over a scene whose coordinates never move. Layout runs once over
+every node the run ever allocates, so appearing and leaving is the whole of what changes between
+steps, and a class toggle is enough to express it - no interpolation loop, and no per-frame
+layout to slide surviving nodes sideways. The one `requestAnimationFrame` loop in the app
+*drives* the playback clock rather than reading it: it hands `Playback` the elapsed milliseconds
+and the engine decides how many steps that is. Spring libraries animate on their own schedule,
+which is incompatible with frame-accurate scrubbing; Framer Motion is fine for interface chrome
+and absent from the canvas.
 
 ### State ownership
 
 The engine is plain TypeScript, instantiated outside React.
 
-Zustand holds only coarse interface state: current step, `isPlaying`, speed, selection, panel
-layout. The event log and per-frame animation state stay out of it - putting them in a React
-store re-renders the tree at 60 Hz. The renderer subscribes to the engine directly and mutates
-imperatively.
+Zustand holds only coarse interface state: which plugin is loaded, what is selected, which view
+mode is showing. Playback position, `isPlaying` and speed live on the engine's own `Playback`
+object, and the event log and the per-step scene stay out of React entirely - putting them in a
+store re-renders the tree at 60 Hz.
+
+**The renderer is declarative, and that was a deliberate change of mind.** The plan was for it to
+subscribe to the engine and mutate the DOM imperatively. What it does instead is turn a
+positioned scene into an element *tree* - plain data - which React renders and the demo page
+serialises to a file. Components subscribe through `useSyncExternalStore` and pull what they
+need. Two things made that the better trade. One, the same drawing code then serves both outputs,
+and the generated page and the application cannot drift. Two, the thing that would have needed
+imperative control - per-frame animation - turned out not to exist: positions are fixed for the
+whole run, so there is nothing to interpolate and nothing to mutate sixty times a second. The
+identity work React needs is real and is done, by keying elements on `data-node` and `data-edge`
+rather than on list position.
+
+The camera is the one piece of per-frame interactive state, and it is held in the component that
+owns the canvas - a plain value, since every camera operation returns a new one.
 
 ---
 
@@ -1661,7 +1846,12 @@ type ErrorCode =
   // owned by the parser - syntax only
   | 'PARSE_ERROR' | 'UNKNOWN_COMMAND' | 'BAD_ARITY' | 'BAD_ARGUMENT'
   // owned by the plugin - semantics, at execution time
-  | 'UNKNOWN_VERSION' | 'INDEX_OUT_OF_RANGE' | 'INVALID_RANGE';
+  | 'UNKNOWN_VERSION' | 'INDEX_OUT_OF_RANGE' | 'INVALID_RANGE'
+  // the structure is not in a state where this operation makes sense:
+  // popping an empty stack, erasing a key that is not there
+  | 'PRECONDITION_FAILED'
+  // a saved simulation this build cannot read
+  | 'INCOMPATIBLE_SAVE';
 
 interface OperationError {
   code: ErrorCode;
@@ -1720,14 +1910,37 @@ only check for non-empty text will not catch that. Read the output.
 
 ## 10. Accessibility
 
-A visualisation-first tool has to work when the visualisation does not.
+A visualisation-first tool has to work when the visualisation does not. Four promises, each
+with the thing that keeps it true, because three of the four were written here long before
+anything made them so.
 
-- The event log is readable as text - each step has a description, which the explainer already
-  produces.
-- Playback and node traversal are keyboard-operable; nodes are focusable with descriptive labels.
-- No meaning carried by colour alone. Node provenance uses stroke weight and a corner marker
-  alongside hue; reused pointers are dashed as well as tinted.
-- `prefers-reduced-motion` disables transitions; stepping still works.
+- **The event log is readable as text.** Each step has a description, which the explainer already
+  produces, and the application shows it beside the canvas at every step.
+- **Playback and node traversal are keyboard-operable; nodes are focusable with descriptive
+  labels.** Playback always was. Node traversal was not, for a long time - the nodes were
+  clickable `<g>` elements with no `tabindex` and no key handling, so the memory inspector, which
+  is only reachable by selecting a node, was mouse-only. Nodes now carry a **roving tabindex**:
+  exactly one is in the tab order and the arrow keys move which, left and right in reading order
+  and up and down by a screenful. Enter selects, Escape clears, Home and End jump to the ends, and
+  walking to a node that is off-screen brings the camera with it. One tab stop rather than six
+  hundred is the whole point: a graph that puts every vertex between the canvas and the console is
+  worse for a keyboard user than one with no focus at all.
+- **The picture is a list, and its items are the nodes.** Each node group carries
+  `role="listitem"` and a name naming its role, label, value, generation and whether it has been
+  visited. The four grouping elements between the list and its items are marked
+  `role="presentation"`, without which the pair is broken and the whole canvas reads as an empty
+  list; an empty scene is announced as an image rather than as a list with nothing in it.
+- **No meaning carried by colour alone.** This was the promise that was furthest from true.
+  Reused pointers were dashed as well as tinted, and that was the whole of it: provenance - which
+  generation allocated a node, the primary encoding of the entire application - and `group` -
+  which chain, component or partition a node is in - were hue and nothing else. Both now carry a
+  **count**: a row of small pips down the node's left edge, one per palette slot. A count needs no
+  legend, survives any colour vision, and survives a black-and-white print. The pips appear only
+  when the scene has more than one generation or partition, which is exactly when hue is carrying
+  meaning; a structure with no history would otherwise get a mark on every node saying nothing.
+  The same fact is in the accessible name in words.
+- **`prefers-reduced-motion` disables transitions; stepping still works.** The rule is in the
+  renderer's own stylesheet rather than the application's, so the generated page honours it too.
 
 ---
 
@@ -1735,13 +1948,17 @@ A visualisation-first tool has to work when the visualisation does not.
 
 Targets, so renderer decisions have something to be measured against:
 
-| Metric | Phase 1 target |
-| --- | --- |
-| Segment tree size, visualised | n ≤ 64 |
-| Versions displayed simultaneously | ≤ 3 (see open questions) |
-| Graph nodes (Phase 4) | ≤ 500 |
-| Frame rate during playback | 60 fps |
-| Scrub to arbitrary step | < 50 ms |
+| Metric | Target | How it is held to it |
+| --- | --- | --- |
+| Segment tree size, visualised | n ≤ 64 | `layout.check.ts` lays out 64 elements over 32 versions and reports the width |
+| Versions displayed simultaneously | no cap | Settled: per-slot widths keep growth linear, so the cap was dropped. See [Open questions](#13-open-questions) |
+| Graph nodes | ≤ 500 | Not measured. The force layout is O(n²) per pass over 400 passes, which is the number that will bite first |
+| Frame rate during playback | 60 fps | Not measured. Animation is CSS transitions over fixed coordinates, so there is no per-frame work to measure |
+| Scrub to arbitrary step | < 50 ms | Measured at `K = 32` over a 6 700-event session: about 1 ms, with 5 ms the worst case |
+| Application bundle | no chunk over 500 kB | Three chunks - shell, framework, catalogue - and Vite fails the limit audibly |
+
+Two of the six are aspirations with nothing behind them, and are marked as such rather than
+quietly left to look like results.
 
 ---
 
@@ -1752,11 +1969,31 @@ Three layers, in descending order of value per line:
 1. **Property tests against a reference model.** Run random operation sequences against both the
    real structure and a naive implementation; assert they agree. For persistent structures,
    assert additionally that **no earlier version changes after a later update** - that invariant
-   is the entire reason the structure exists.
-2. **Golden-file event logs.** Snapshot the log for a fixed operation sequence. Catches
-   unintended changes in what the visualisation will show, which unit tests miss entirely.
+   is the entire reason the structure exists. Every structure has one, and they re-read *every*
+   version after every operation rather than only the newest, because an older version quietly
+   changing is the single failure these structures exist to make impossible.
+2. **Golden-file event logs.** The log itself is the fixture, in `apps/web/fixtures`: six
+   structures in full, chosen to cover the ways a picture can be built, and a digest for all
+   thirty-one so nothing is unguarded. A diff there is a change to what a reader will see - a node
+   that stops being highlighted, an edge that loses its weight, a label that changes - and every
+   one of those is still correct by every property anyone wrote down, which is exactly why the
+   other two layers cannot catch them. `UPDATE_GOLDEN=1` rewrites them, deliberately by hand.
 3. **Re-derivation tests.** For every log, `state(N)` computed forward must equal `state(N)`
-   reached by scrubbing backward from the end. This is what guarantees time travel is correct.
+   reached by scrubbing backward from the end. This is what guarantees time travel is correct,
+   and it is only as good as the equality it compares with - see
+   [What the fingerprint could not see](#what-the-fingerprint-could-not-see).
+
+A fourth, worth less per line but covering something the other three cannot: **the application
+is rendered and read**. Every other check here exercises the engine, and none of them would
+notice a component that throws, a hook called conditionally, or a panel that quietly renders
+nothing - the failures that turn the whole product into a blank page. `render.check.ts` builds
+the component tree for a restored session and reads the markup: that every panel has content and
+not just a heading, that each node is a list item, that exactly one of them is in the tab order,
+that the camera controls are there, that provenance is marked without colour. It is the only
+check that needs a bundler, because the tree is TSX and `node` does not strip JSX; Vite is
+already the application's build tool, so it is Vite that does it rather than a second one.
+Effects do not run during a server render, which is what keeps it cheap - no DOM, only the few
+browser globals the engine reads while deciding its initial state.
 
 The spike's model already passes (1) - 108 of 108 range queries across three versions, with v0
 unchanged after both updates.
@@ -1791,13 +2028,13 @@ Every change from the original project brief, with its reason.
 | # | Specification | Change | Reason |
 | --- | --- | --- | --- |
 | 1 | Plugin interface is `build/update/query/reset/serialize/deserialize/getStatistics` | Declarative `commands` + a single `execute(ParsedCommand)` | The fixed method set is shaped by one data structure. Graphs, shortest paths, and string matching do not fit it, and forcing them through breaks the rule that the engine holds no algorithm-specific logic. |
-| 2 | 15 packages | 5 packages, with subsystems as folders and boundaries enforced by lint rules | `event-system`, `animation-engine`, `playback-engine`, `memory-engine`, and `statistics` are small and mutually dependent. Splitting a package later is easy; merging is not. |
-| 3 | NestJS, PostgreSQL, Redis, object storage, hosted auth, error and product analytics in scope | Deferred. Phase 1 is browser-only: local storage plus compressed URL sharing | Nothing in Phase 1 needs a server. The infrastructure cost is weeks and delays the only part that carries product risk. |
-| 4 | React Flow | Custom SVG behind a `Renderer` interface; D3 for layout math only | React Flow targets node-editor interfaces. DOM-per-node caps scale and its animation model conflicts with frame-accurate playback. |
+| 2 | 15 packages | 5 packages, with subsystems as folders and boundaries enforced by each package's declared dependencies and its own check file | `event-system`, `animation-engine`, `playback-engine`, `memory-engine`, and `statistics` are small and mutually dependent. Splitting a package later is easy; merging is not. The boundaries were originally to be enforced by lint rules; there is no linter here, so what actually holds them is that `core` declares no dependency on anything and the renderer's check asserts its output contains no algorithm vocabulary. |
+| 3 | NestJS, PostgreSQL, Redis, object storage, hosted auth, error and product analytics in scope | Deferred. The application is browser-only: local storage plus a URL that carries the command script | Nothing here needs a server. The infrastructure cost is weeks and delays the only part that carries product risk. The link is not compressed - it does not need to be, because what travels is the script and an eight-digit digest rather than the structure. |
+| 4 | React Flow, D3.js | Custom SVG behind a `Renderer` interface; layout math hand-written, no D3 | React Flow targets node-editor interfaces. DOM-per-node caps scale and its animation model conflicts with frame-accurate playback. D3 was to be kept for layout math and was not adopted either: `d3-hierarchy` cannot express the per-slot fanning the persistent structures need, and `d3-force` is seeded where every picture here has to be reproducible from a link. |
 | 5 | Monaco Editor | Deferred | Roughly 3 MB for a capability Phase 1 does not use. Running user-authored algorithms is a large, security-sensitive feature in its own right. |
 | 6 | "Previous Step" listed without a mechanism | Deterministic re-derivation from the event log plus keyframes | Inverse events double plugin authoring cost and corrupt state when a single inverse is wrong. |
 | 7 | Node exposes "Parent" | `parents: NodeId[]` | Shared nodes have one parent per referencing version. Demonstrated on real data by the spike. |
-| 8 | "Time Complexity" and "Space Complexity" listed among runtime statistics | Split into declared (static, from plugin metadata) and measured (counters from the event log) | They are different kinds of value. Separating them enables plotting measured cost against the theoretical curve. |
-| 9 | Not specified | Added: typed error model, seeded RNG in plugin context, `schemaVersion` on serialised state, event `granularity` tags, layout as its own layer, explicit accessibility and performance targets | Each is inexpensive to add now and either a breaking change or a rewrite later. |
+| 8 | "Time Complexity" and "Space Complexity" listed among runtime statistics | Split into declared (static, on each `CommandSpec`) and measured (counted from the event log), for both resources | They are different kinds of value. Separating them enables plotting measured cost against the theoretical curve, and doing it for memory as well as time is what makes the persistent structures' claim checkable: an update that writes `O(log n)` nodes is sharing everything else, and the chart says whether it does. |
+| 9 | Not specified | Added: typed error model, seeded RNG in plugin context, `schemaVersion` on serialised state, per-operation marks on the timeline, layout as its own layer, explicit accessibility and performance targets | Each is inexpensive to add now and either a breaking change or a rewrite later. The marks are what coarse stepping is built on; they replaced a plan for per-event `granularity` tags, which would have made every plugin classify every event it emitted to answer a question the operation boundary already answers. |
 | 10 | Phase 1 is the persistent segment tree alone | Plus one trivial second plugin | A single implementation cannot demonstrate that an abstraction is not shaped around it. |
 | 11 | "Quiz mode" and "Challenge mode" listed without a mechanism | Quizzes are derived from the event log; challenges are plugin-declared target scripts judged by canonical shape | A quiz built from the log works for every structure with no plugin code. A challenge has to say what the goal is, which only the plugin can, but judging it stays generic. |

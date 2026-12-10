@@ -9,6 +9,32 @@
  * splaying buys is that it cannot keep doing so. The bound is amortised over a
  * sequence, which is why the benchmark measures a run of accesses rather than
  * one - a single probe would report the worst case and call the claim false.
+ *
+ * Deletion is the one operation here that deliberately does **not** splay, and
+ * the reason is worth recording because the obvious implementation is wrong in
+ * a way that nothing but a memory audit would catch.
+ *
+ * Textbook splay deletion is two splays: bring the key to the root, which puts
+ * everything smaller on its left and everything larger on its right, then
+ * splay the left half for the same key so its largest rises to the top, and
+ * hang the right half on the empty seat that leaves. Elegant, and in a
+ * persistent tree it throws away a third of what it allocates - the first
+ * splay copies the path, and the second rewrites most of that copy, leaving
+ * the original unreachable. Measured on an eight-key tree: five nodes written,
+ * two of them already garbage. A structure whose entire claim is that versions
+ * share memory cannot quietly litter.
+ *
+ * So the two passes are fused into one descent. The path to the key is copied
+ * exactly as every other persistent structure here copies it, and where the
+ * key sits its two subtrees - still untouched, still original - are joined by
+ * lifting the largest key of the left one, which is the same rotation sequence
+ * the second splay would have performed. Every node allocated is a node the
+ * new version points at.
+ *
+ * The cost of that choice is honest and declared: erasing is O(height), not
+ * amortised O(log n), because it does not pay the splay forward. The splaying
+ * that makes this structure what it is lives in `access`, and running one
+ * before an erase is a perfectly good way to see both.
  */
 
 import {
@@ -44,12 +70,14 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Insert keys in the order given, producing version 0.',
     complexity: 'O(n log n) amortised',
+    space: 'O(n)',
     params: [{ name: 'keys', kind: 'int-list' }],
   },
   {
     name: 'insert',
     summary: 'Add a key at the root, producing a new version.',
     complexity: 'O(log n) amortised',
+    space: 'O(log n) amortised',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'key', kind: 'int' },
@@ -59,6 +87,17 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'access',
     summary: 'Look a key up and splay it to the root. This makes a new version.',
     complexity: 'O(log n) amortised',
+    space: 'O(log n) amortised',
+    params: [
+      { name: 'version', kind: 'version' },
+      { name: 'key', kind: 'int' },
+    ],
+  },
+  {
+    name: 'erase',
+    summary: 'Remove a key, joining its two subtrees under the largest on the left.',
+    complexity: 'O(height)',
+    space: 'O(height)',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'key', kind: 'int' },
@@ -164,6 +203,7 @@ class Instance implements PluginInstance {
       case 'build': return this.#build(getIntList(cmd, 'keys'));
       case 'insert': return this.#insert(getVersion(cmd, 'version'), getInt(cmd, 'key'));
       case 'access': return this.#access(getVersion(cmd, 'version'), getInt(cmd, 'key'));
+      case 'erase': return this.#erase(getVersion(cmd, 'version'), getInt(cmd, 'key'));
       case 'contains': return this.#contains(getVersion(cmd, 'version'), getInt(cmd, 'key'));
       case 'compare': return this.#compare(getVersion(cmd, 'a'), getVersion(cmd, 'b'));
       default:
@@ -199,6 +239,11 @@ class Instance implements PluginInstance {
       role: left === null && right === null ? 'leaf' : 'internal',
       slot: `k${key}`,
       origin,
+      // A search tree reads left to right by key, whatever its shape. This
+      // has to be in the log, not only in `getStructure`: the picture is
+      // replayed from the log, and layout takes its indexed path only when
+      // every node declares an order.
+      order: key,
     });
     for (const [slot, child] of [['left', left], ['right', right]] as const) {
       if (child === null) continue;
@@ -283,6 +328,65 @@ class Instance implements PluginInstance {
       left: this.#alloc(t.key, t.left, d.left, origin, events),
       right: this.#alloc(r.key, d.right, r.right, origin, events),
     };
+  }
+
+  /**
+   * The subtree with `key` taken out of it, path-copied.
+   *
+   * The key is known to be present, so the descent cannot fail. Where it is
+   * found, the node simply goes and its two subtrees - which no pass has
+   * touched yet, so neither has been copied - are joined.
+   */
+  #eraseFrom(id: NodeId | null, key: number, origin: number, events: SimEvent[]): NodeId | null {
+    // Only reachable with an empty tree, which the caller has already ruled
+    // out by finding the key. Written as a case rather than a cast so the
+    // recursion needs none either.
+    if (id === null) return null;
+    const node = this.#get(id);
+    events.push({ kind: 'NodeVisited', node: id });
+
+    if (key < node.key) {
+      return this.#alloc(
+        node.key, this.#eraseFrom(node.left, key, origin, events), node.right, origin, events);
+    }
+    if (key > node.key) {
+      return this.#alloc(
+        node.key, node.left, this.#eraseFrom(node.right, key, origin, events), origin, events);
+    }
+
+    // Found. With one side empty the other simply moves up - and it is an
+    // existing node, so that case allocates nothing whatsoever.
+    if (node.left === null) return node.right;
+    if (node.right === null) return node.left;
+    return this.#joinUnder(node.left, node.right, origin, events);
+  }
+
+  /**
+   * Lift the largest key of `left` to the top and hang `right` beneath it.
+   *
+   * The largest key is the end of the right spine, and it has no right child
+   * by definition - which is exactly the empty seat `right` needs. Everything
+   * above it keeps its own left subtree and takes the rebuilt remainder as its
+   * right, which is the rotation sequence a splay of that key would perform,
+   * with no intermediate state ever written down.
+   */
+  #joinUnder(left: NodeId, right: NodeId | null, origin: number, events: SimEvent[]): NodeId {
+    const spine: Node[] = [];
+    for (let cursor: NodeId | null = left; cursor !== null;) {
+      const node = this.#get(cursor);
+      events.push({ kind: 'NodeVisited', node: node.id });
+      spine.push(node);
+      cursor = node.right;
+    }
+
+    const largest = spine[spine.length - 1] as Node;
+    let rest: NodeId | null = largest.left;
+    for (let i = spine.length - 2; i >= 0; i -= 1) {
+      const node = spine[i] as Node;
+      this.#rotations += 1;
+      rest = this.#alloc(node.key, node.left, rest, origin, events);
+    }
+    return this.#alloc(largest.key, rest, right, origin, events);
   }
 
   #keysOf(id: NodeId | null, out: number[] = []): number[] {
@@ -418,6 +522,42 @@ class Instance implements PluginInstance {
         nodeVisits: events.filter((e) => e.kind === 'NodeVisited').length,
         nodesAllocated: this.#nodes.size - before,
         height: this.#heightOf(splayed),
+      },
+    };
+  }
+
+  #erase(v: number, key: number): OperationResult {
+    const root = this.#rootOf(v);
+    if (root === undefined) {
+      return failed(err('UNKNOWN_VERSION', `Version v${v} does not exist.`, this.#available()));
+    }
+    if (!this.#walk(root, key, [])) {
+      return failed(err('PRECONDITION_FAILED', `Key ${key} is not in v${v}.`,
+        `v${v} holds: ${this.#keysOf(root).join(', ') || 'nothing'}`));
+    }
+
+    const events: SimEvent[] = [];
+    const version = this.#roots.length;
+    const before = this.#nodes.size;
+    this.#rotations = 0;
+
+    const newRoot = this.#eraseFrom(root, key, version, events);
+    this.#commit(newRoot, version, events);
+
+    return {
+      ok: true,
+      value: {
+        version, key,
+        size: this.#keysOf(newRoot).length,
+        allocated: this.#nodes.size - before,
+        rotations: this.#rotations,
+        height: this.#heightOf(newRoot),
+      },
+      events,
+      statsDelta: {
+        versions: 1, updates: 1,
+        nodesAllocated: this.#nodes.size - before,
+        height: this.#heightOf(newRoot),
       },
     };
   }

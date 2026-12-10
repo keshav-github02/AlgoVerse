@@ -65,12 +65,14 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Create version 0 from an array.',
     complexity: 'O(n)',
+    space: 'O(n)',
     params: [{ name: 'values', kind: 'int-list' }],
   },
   {
     name: 'apply',
     summary: 'Add a delta across an inclusive range, producing a new version.',
     complexity: 'O(log n)',
+    space: 'O(log n)',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'lo', kind: 'int' },
@@ -82,6 +84,7 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'add',
     summary: 'Add a delta at one index - a range of width one, and nothing special.',
     complexity: 'O(log n)',
+    space: 'O(log n)',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'index', kind: 'int' },
@@ -194,6 +197,12 @@ class Instance implements PluginInstance {
       depth: this.#depthOf(index),
       slot: `${which}:${index}`,
       origin,
+      // A cell's place is its index, not where the walk happens to reach it.
+      // This has to be in the log and not only in `getStructure`: layout uses
+      // the indexed path only when every slot declares an order, so a log
+      // without it draws the two arrays as a tree instead of as columns -
+      // a different picture from the one the plugin reports.
+      order: which * (this.#size + 1) + index,
       // The two arrays are the structure; colouring by which one a cell is in
       // is the difference between one picture and two side by side.
       group: which,

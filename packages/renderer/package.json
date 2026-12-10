@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "check": "node src/renderer.check.ts",
+    "check": "node src/renderer.check.ts && node src/camera.check.ts",
     "demo": "node src/demo.ts"
   },
   "dependencies": {

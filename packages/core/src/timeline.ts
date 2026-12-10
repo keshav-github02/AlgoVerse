@@ -305,16 +305,36 @@ export class Timeline {
   }
 }
 
-/** Canonical string form, for comparing two states for equality. */
+/**
+ * Canonical string form, for comparing two states for equality.
+ *
+ * **Every drawable field has to be in here.** This string is what the
+ * re-derivation checks compare - `state(N)` walked forward against `state(N)`
+ * scrubbed backward - so a field it leaves out is a field time travel is
+ * allowed to get wrong. It used to carry only value, label, slot and origin,
+ * which meant a B-tree node could lose all of its keys between the two routes,
+ * a node could change role, depth or group, and an edge could reverse
+ * direction, with every check in the repository still reporting a match.
+ *
+ * The rule when adding a field to `SceneNode` or `ScenePointer`: add it here
+ * too, or state the reason it cannot be drawn.
+ */
 export function fingerprint(s: SceneState): string {
+  const opt = (tag: string, v: number | string | undefined): string =>
+    v === undefined ? '' : `${tag}${v}`;
   const nodes = [...s.nodes.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([id, n]) => {
       const pointers = [...n.pointers.entries()]
         .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-        .map(([slot, p]) => `${slot}${p.kind === 'link' ? '~' : ''}>${p.to}${p.weight === undefined ? '' : `@${p.weight}`}`)
+        .map(([slot, p]) => `${slot}${p.kind === 'link' ? '~' : ''}` +
+          `${p.directed === true ? '!' : ''}>${p.to}${opt('@', p.weight)}`)
         .join(',');
-      return `${id}=${n.value}${n.label}@${n.slot}#${n.origin}` +
+      // `values` is spelled out rather than summarised: a B-tree node that
+      // keeps its key count but reorders them is a different picture.
+      const keys = n.values === undefined ? '' : `[${n.values.join('|')}]`;
+      return `${id}=${n.value}${keys}${n.label}:${n.role}@${n.slot}#${n.origin}` +
+        `${opt('d', n.depth)}${opt('g', n.group)}${opt('o', n.order)}` +
         `{${pointers}}x${s.reuseCount.get(id) ?? 0}v${s.visits.get(id) ?? 0}`;
     });
   const history = s.versions.map((v) => v.join('+')).join(',');

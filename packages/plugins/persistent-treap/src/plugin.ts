@@ -41,12 +41,14 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Insert several keys, producing version 0.',
     complexity: 'O(n log n)',
+    space: 'O(n)',
     params: [{ name: 'keys', kind: 'int-list' }],
   },
   {
     name: 'insert',
     summary: 'Add a key, producing a new version.',
     complexity: 'O(log n) expected',
+    space: 'O(log n) expected',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'key', kind: 'int' },
@@ -56,6 +58,7 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'erase',
     summary: 'Remove a key, producing a new version.',
     complexity: 'O(log n) expected',
+    space: 'O(log n) expected',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'key', kind: 'int' },
@@ -158,6 +161,11 @@ class Instance implements PluginInstance {
       // in different versions, so no single number is true. Layout derives it.
       slot: `k${key}`,
       origin,
+      // A search tree reads left to right by key, whatever its shape. This
+      // has to be in the log, not only in `getStructure`: the picture is
+      // replayed from the log, and layout takes its indexed path only when
+      // every node declares an order.
+      order: key,
     });
     for (const [slot, child] of [['left', left], ['right', right]] as const) {
       if (child === null) continue;

@@ -79,6 +79,7 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Build the compressed trie of every suffix, one character at a time.',
     complexity: 'O(n)',
+    space: 'O(n)',
     params: [{ name: 'text', kind: 'word' }],
   },
   {

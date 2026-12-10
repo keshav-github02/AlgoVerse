@@ -34,7 +34,14 @@ playwright-report/
 playwright/.cache/
 test-results/
 blob-report/
-# Merge and patch leftovers. Vitest .snap files themselves stay tracked.
+# The render check builds the application inside itself for a moment, and
+# removes both of these whether it passes or fails. Ignored in case it is
+# interrupted part-way.
+apps/web/.render-entry.jsx
+apps/web/.render-out/
+
+# Merge and patch leftovers. Golden fixtures under apps/web/fixtures stay tracked -
+# they are the point, not build output.
 *.orig
 *.rej
 

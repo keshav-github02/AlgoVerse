@@ -12,6 +12,25 @@ import {
 } from '@algoverse/core';
 import { runBenchmark, type AlgorithmPlugin, type Measurement } from '@algoverse/plugin-sdk';
 
+/**
+ * One cost and what was claimed about it.
+ *
+ * Time and memory are the same shape of question - a declared bound, a set of
+ * measurements, and how well one explains the other - so they are the same
+ * type rather than two parallel sets of fields.
+ */
+export interface Curve {
+  readonly declared: string | null;
+  readonly declaredGrowth: Growth | null;
+  /** How well the declared curve explains the measurements. */
+  readonly declaredFit: Fit | null;
+  /** The class the numbers actually look like, whatever was declared. */
+  readonly bestFit: Fit;
+  readonly samples: readonly Sample[];
+  /** True when the best-fitting class is the one declared. */
+  readonly agrees: boolean;
+}
+
 export interface ComplexityReport {
   readonly command: string;
   readonly declared: string | null;
@@ -20,10 +39,28 @@ export interface ComplexityReport {
   readonly declaredFit: Fit | null;
   /** The class the numbers actually look like, whatever was declared. */
   readonly bestFit: Fit;
+  /**
+   * What the operation *writes*, against what it says it writes.
+   *
+   * Null when the command declares no memory bound or allocates nothing - most
+   * queries allocate nothing, and a flat zero is not a curve worth drawing.
+   * For a persistent structure this is the headline number: an update that
+   * writes O(log n) nodes is the entire reason the structure exists.
+   */
+  readonly space: Curve | null;
   readonly measurements: readonly Measurement[];
   readonly samples: readonly Sample[];
   /** True when the best-fitting class is the one declared. */
   readonly agrees: boolean;
+  /**
+   * Probes the benchmark asked for that could not run.
+   *
+   * Always zero in a healthy plugin, and a plugin bug otherwise - a setup or a
+   * probe that no longer parses or no longer executes. It is reported rather
+   * than absorbed, because absorbing it draws a shorter curve that looks
+   * exactly like a real measurement.
+   */
+  readonly skipped: number;
 }
 
 /** Cost is nodes touched; for a command that only allocates, nodes allocated. */
@@ -95,23 +132,44 @@ export function chartGeometry(report: ComplexityReport, box: Box): Geometry {
   };
 }
 
+/** A declared bound and a set of measurements, fitted against each other. */
+function curveOf(declared: string | null, samples: readonly Sample[]): Curve {
+  const declaredGrowth = declared === null ? null : parseComplexity(declared);
+  const declaredFit = declaredGrowth === null ? null : fitGrowth(samples, declaredGrowth);
+  const bestFit = classify(samples)[0] as Fit;
+  return {
+    declared,
+    declaredGrowth,
+    declaredFit,
+    bestFit,
+    samples,
+    agrees: declaredGrowth !== null && bestFit.growth.label === declaredGrowth.label,
+  };
+}
+
 export function measurePlugin(plugin: AlgorithmPlugin, seed = 1): ComplexityReport | null {
   const result = runBenchmark(plugin, seed);
   if (result === null || result.measurements.length < 3) return null;
 
   const samples: Sample[] = result.measurements.map((m) => ({ n: m.n, cost: costOf(m) }));
-  const declaredGrowth = result.declared === null ? null : parseComplexity(result.declared);
-  const declaredFit = declaredGrowth === null ? null : fitGrowth(samples, declaredGrowth);
-  const bestFit = classify(samples)[0] as Fit;
+  const time = curveOf(result.declared, samples);
+
+  const written: Sample[] = result.measurements.map((m) => ({ n: m.n, cost: m.allocations }));
+  // A command that writes nothing has no memory curve - a row of zeros fits
+  // every class equally and says nothing about any of them.
+  const allocates = written.some((w) => w.cost > 0);
+  const space = allocates ? curveOf(result.declaredSpace, written) : null;
 
   return {
     command: result.command,
-    declared: result.declared,
-    declaredGrowth,
-    declaredFit,
-    bestFit,
+    declared: time.declared,
+    declaredGrowth: time.declaredGrowth,
+    declaredFit: time.declaredFit,
+    bestFit: time.bestFit,
+    space,
     measurements: result.measurements,
     samples,
-    agrees: declaredGrowth !== null && bestFit.growth.label === declaredGrowth.label,
+    agrees: time.agrees,
+    skipped: result.skipped,
   };
 }

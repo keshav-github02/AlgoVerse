@@ -216,6 +216,79 @@ check('the top of the stack is drawn highest', (() => {
   const top = stack.nodes.find((n) => n.node.id === rootId);
   return top !== undefined && stack.nodes.every((n) => n.y >= top.y);
 })());
+/* ── Every hint in the closed set ──────────────────────────────────── */
+
+console.log('');
+console.log('the other hints');
+
+/** A handful of nodes with no hierarchy, for the hints that do not need one. */
+const loose = (n: number, hint: 'grid' | 'force'): StructureGraph => ({
+  layout: hint,
+  nodes: Array.from({ length: n }, (_, i) => ({
+    id: i as NodeId, label: `n${i}`, value: i, role: 'cell',
+    slot: `s${i}`, origin: 0,
+  })),
+  edges: Array.from({ length: Math.max(0, n - 1) }, (_, i) => ({
+    from: i as NodeId, to: (i + 1) as NodeId, slot: `e${i}`, reused: false, kind: 'link' as const,
+  })),
+  roots: [0 as NodeId],
+});
+
+check('grid places every node', layout(loose(9, 'grid')).nodes.length === 9);
+
+check('a grid is roughly square', (() => {
+  const g = layout(loose(9, 'grid'));
+  const columns = new Set(g.nodes.map((n) => Math.round(n.x))).size;
+  const rows = new Set(g.nodes.map((n) => Math.round(n.y))).size;
+  return columns === 3 && rows === 3;
+})(), '9 nodes make 3 by 3');
+
+check('no two nodes in a grid overlap', (() => {
+  const g = layout(loose(12, 'grid'));
+  for (let a = 0; a < g.nodes.length; a += 1) {
+    for (let b = a + 1; b < g.nodes.length; b += 1) {
+      const x = g.nodes[a] as typeof g.nodes[number];
+      const y = g.nodes[b] as typeof g.nodes[number];
+      if (Math.abs(x.x - y.x) < (x.width + y.width) / 2
+        && Math.abs(x.y - y.y) < (x.height + y.height) / 2) return false;
+    }
+  }
+  return true;
+})());
+
+check('a grid is deterministic',
+  JSON.stringify(layout(loose(12, 'grid'))) === JSON.stringify(layout(loose(12, 'grid'))));
+
+check('force settles without overlap', (() => {
+  const g = layout(loose(10, 'force'));
+  for (let a = 0; a < g.nodes.length; a += 1) {
+    for (let b = a + 1; b < g.nodes.length; b += 1) {
+      const x = g.nodes[a] as typeof g.nodes[number];
+      const y = g.nodes[b] as typeof g.nodes[number];
+      if (Math.abs(x.x - y.x) < (x.width + y.width) / 2
+        && Math.abs(x.y - y.y) < (x.height + y.height) / 2) return false;
+    }
+  }
+  return true;
+})(), 'the relaxation pass that replaced the ring placeholder');
+
+check('force is deterministic, run to run',
+  JSON.stringify(layout(loose(10, 'force'))) === JSON.stringify(layout(loose(10, 'force'))),
+  'a shared link has to show its author what it showed them');
+
+check('tree and dag are laid out identically', (() => {
+  /*
+   * They are one algorithm. `tree` promises no node is shared and `dag` makes
+   * no such promise, but layout does not need to know the difference: slots
+   * and fanning handle both, and a tree is simply a dag whose slots never hold
+   * more than one node. Worth asserting so the two cannot silently diverge.
+   */
+  const nodes = single.nodes.length;
+  const asTree = layout({ ...persistentTree(8, 1), layout: 'tree' });
+  const asDag = layout({ ...persistentTree(8, 1), layout: 'dag' });
+  return nodes > 0 && JSON.stringify(asTree) === JSON.stringify(asDag);
+})());
+
 check('an empty structure still produces valid bounds', (() => {
   const empty = layout(stackGraph(0));
   return empty.nodes.length === 0 && empty.width > 0 && empty.height > 0;

@@ -50,6 +50,14 @@ function violations(graph: StructureGraph, root: number): string[] {
     const children = kids.get(id) ?? [];
 
     if (keys.length > ORDER - 1) problems.push(`node ${id} holds ${keys.length} keys`);
+    /*
+     * Every node but the root has to be at least half full, which is what
+     * bounds the height. Insertion cannot break it, so it went unchecked until
+     * there was a deletion that could.
+     */
+    if (depth > 0 && keys.length < Math.ceil(ORDER / 2) - 1) {
+      problems.push(`node ${id} holds only ${keys.length} keys, below the minimum`);
+    }
     if (keys.some((k, i) => i > 0 && k <= (keys[i - 1] as number))) {
       problems.push(`node ${id} keys are not sorted`);
     }
@@ -281,9 +289,221 @@ check('every version holds its keys and every range agrees', firstFailure === ''
 
 /* ── 6. Console session ────────────────────────────────────────────── */
 
+/* ── Deletion ──────────────────────────────────────────────────────── */
+
+console.log('\ndeletion');
+
+/** The leaf chain as the published graph reports it, left to right. */
+function chainOf(inst: PluginInstance): number[] {
+  const g = inst.getStructure();
+  const next = new Map<number, number>();
+  const linked = new Set<number>();
+  for (const e of g.edges) {
+    if (e.kind !== 'link') continue;
+    next.set(e.from as unknown as number, e.to as unknown as number);
+    linked.add(e.to as unknown as number);
+  }
+  const starts = [...next.keys()].filter((id) => !linked.has(id));
+  const out: number[] = [];
+  for (const start of starts) {
+    let cursor: number | undefined = start;
+    const seen = new Set<number>();
+    while (cursor !== undefined && !seen.has(cursor)) {
+      seen.add(cursor);
+      out.push(cursor);
+      cursor = next.get(cursor);
+    }
+  }
+  return out;
+}
+
+check('a key removed is a key gone', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6]');
+  run(p, 'erase v0 3');
+  return keysOf(p, 1, 10).join(',') === '1,2,4,5,6';
+})());
+
+check('and the version it was removed from still has it', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6]');
+  run(p, 'erase v0 3');
+  return keysOf(p, 0, 10).join(',') === '1,2,3,4,5,6';
+})());
+
+check('removing a key that is not there is refused', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3]');
+  return run(p, 'erase v0 9').error?.code === 'PRECONDITION_FAILED';
+})());
+
+check('a separator left pointing at a key that has gone still routes correctly', (() => {
+  /*
+   * A B+ tree separator is a signpost, not data: "everything from here
+   * rightwards". That stays true of a key that is no longer in any leaf, so
+   * the plugin deliberately leaves it be - and every search has to keep
+   * working, which is what this asserts rather than the shape.
+   */
+  const p = fresh();
+  run(p, 'build [10 20 30 40 50 60 70 80]');
+  let v = 0;
+  for (const key of [30, 50]) { run(p, `erase v${v} ${key}`); v += 1; }
+  const expected = [10, 20, 40, 60, 70, 80];
+  return expected.every((k) => (run(p, `find v${v} ${k}`).value as { found: boolean }).found)
+    && ![30, 50].some((k) => (run(p, `find v${v} ${k}`).value as { found: boolean }).found)
+    && keysOf(p, v, 100).join(',') === expected.join(',');
+})());
+
+check('the leaf chain is re-pointed when a merge removes a leaf', (() => {
+  // The chain is maintained destructively, so it has to be rebuilt by the
+  // deletion as surely as by a split - and the graph has to say so.
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6 7 8]');
+  const leavesBefore = chainOf(p).length;
+  let v = 0;
+  let merged = false;
+  for (const key of [1, 2, 3, 4]) {
+    const r = run(p, `erase v${v} ${key}`).value as { merges: number } | null;
+    if (r === null) return false;
+    if (r.merges > 0) merged = true;
+    v += 1;
+  }
+  // The chain now describes the newest version, which is shorter.
+  const walked = keysOf(p, v, 20);
+  return merged && walked.join(',') === '5,6,7,8' && chainOf(p).length <= leavesBefore;
+})());
+
+check('a range query still reads straight along the chain after deletions', (() => {
+  const p = fresh();
+  run(p, 'build [2 4 6 8 10 12 14 16 18 20]');
+  let v = 0;
+  for (const key of [6, 14, 2, 20]) { run(p, `erase v${v} ${key}`); v += 1; }
+  const got = (run(p, `range v${v} 4 17`).value as { keys: number[] }).keys;
+  return got.join(',') === '4,8,10,12,16';
+})(), 'the whole reason the chain exists');
+
+check('the tree loses a level when the root empties', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6 7 8 9 10]');
+  const tall = (run(p, 'find v0 1').value as { height: number }).height;
+  let v = 0;
+  let shrank = false;
+  for (const key of [1, 2, 3, 4, 5, 6, 7]) {
+    const r = run(p, `erase v${v} ${key}`).value as { shrank: boolean } | null;
+    if (r === null) return false;
+    if (r.shrank) shrank = true;
+    v += 1;
+  }
+  return tall > 1 && shrank
+    && (run(p, `find v${v} 10`).value as { height: number }).height < tall;
+})());
+
+check('removing every key leaves an empty tree that still answers', (() => {
+  const p = fresh();
+  run(p, 'build [3 1 4 5]');
+  let v = 0;
+  for (const key of [1, 3, 4, 5]) {
+    if (run(p, `erase v${v} ${key}`).error !== null) return false;
+    v += 1;
+  }
+  return keysOf(p, v, 10).length === 0
+    && run(p, `erase v${v} 1`).error?.code === 'PRECONDITION_FAILED';
+})(), 'and refuses to remove anything from it');
+
+check('nothing is allocated and then abandoned', (() => {
+  const p = fresh();
+  run(p, 'build [1 2 3 4 5 6 7 8 9 10 11 12]');
+  let v = 0;
+  for (const key of [1, 12, 6, 7, 2, 11]) { run(p, `erase v${v} ${key}`); v += 1; }
+  const g = p.getStructure();
+  const kids = new Map<number, number[]>();
+  for (const e of g.edges) {
+    if (e.kind === 'link') continue;
+    const list = kids.get(e.from as unknown as number) ?? [];
+    list.push(e.to as unknown as number);
+    kids.set(e.from as unknown as number, list);
+  }
+  const live = new Set<number>();
+  const walk = (id: number): void => {
+    if (live.has(id)) return;
+    live.add(id);
+    for (const k of kids.get(id) ?? []) walk(k);
+  };
+  for (const r of g.roots) walk(r as unknown as number);
+  return g.nodes.every((n) => live.has(n.id as unknown as number));
+})());
+
+console.log('');
+console.log('property test: insert and erase against a sorted set');
+
+const mixRng = createRng(20_261_211);
+let mixTrials = 0;
+let mixOps = 0;
+let mixFailure = '';
+
+for (let t = 0; t < 30 && mixFailure === ''; t += 1) {
+  const p = fresh();
+  const start = [...new Set(Array.from({ length: mixRng.nextInt(2, 14) }, () => mixRng.nextInt(1, 40)))];
+  run(p, `build [${start.join(' ')}]`);
+  const models: number[][] = [[...start].sort((a, b) => a - b)];
+  mixTrials += 1;
+
+  for (let op = 0; op < 14 && mixFailure === ''; op += 1) {
+    const from = mixRng.nextInt(0, models.length);
+    const model = models[from] as number[];
+    const key = mixRng.nextInt(1, 40);
+    const erasing = mixRng.nextInt(0, 2) === 0;
+    mixOps += 1;
+
+    if (erasing) {
+      if (!model.includes(key)) {
+        if (run(p, `erase v${from} ${key}`).error?.code !== 'PRECONDITION_FAILED') {
+          mixFailure = `erasing absent ${key} should have been refused`;
+        }
+        continue;
+      }
+      if (run(p, `erase v${from} ${key}`).error !== null) {
+        mixFailure = `erase v${from} ${key} failed`;
+        break;
+      }
+      models.push(model.filter((k) => k !== key));
+    } else {
+      if (model.includes(key)) continue;
+      if (run(p, `insert v${from} ${key}`).error !== null) {
+        mixFailure = `insert v${from} ${key} failed`;
+        break;
+      }
+      models.push([...model, key].sort((a, b) => a - b));
+    }
+
+    for (let v = 0; v < models.length && mixFailure === ''; v += 1) {
+      const expected = (models[v] as number[]).join(',');
+      // Through the leaf chain, which is the only way `range` can answer.
+      const got = keysOf(p, v, 50).join(',');
+      if (got !== expected) mixFailure = `v${v}: got [${got}], expected [${expected}]`;
+      // And one key at a time, which goes through the separators instead.
+      for (const k of models[v] as number[]) {
+        if (!(run(p, `find v${v} ${k}`).value as { found: boolean }).found) {
+          mixFailure = `v${v}: find lost ${k} that range still reports`;
+          break;
+        }
+      }
+    }
+    const g = p.getStructure();
+    for (let v = 0; v < g.roots.length && mixFailure === ''; v += 1) {
+      const broken = violations(g, g.roots[v] as unknown as number);
+      if (broken.length > 0) mixFailure = `v${v}: ${broken[0] as string}`;
+    }
+  }
+}
+
+check('every version holds its keys, by both routes, and stays a valid B+ tree',
+  mixFailure === '',
+  mixFailure === '' ? `${mixTrials} trials, ${mixOps} operations` : mixFailure);
+
 console.log('\nconsole session:\n');
 const session = fresh();
-for (const line of ['build [1 2 3 4 5 6 7 8]', 'find v0 5', 'range v0 3 7', 'insert v0 9', 'compare v0 v1']) {
+for (const line of ['build [1 2 3 4 5 6 7 8]', 'find v0 5', 'erase v0 5', 'range v1 3 7', 'compare v0 v1']) {
   const r = run(session, line);
   const out = r.error === null ? JSON.stringify(r.value) : `${r.error.code}: ${r.error.message}`;
   console.log(`      > ${line}\n        ${out}`);

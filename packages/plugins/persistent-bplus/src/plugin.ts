@@ -36,6 +36,16 @@ const SCHEMA_VERSION = 1;
 /** Maximum children per node. */
 export const ORDER = 4;
 const MAX_KEYS = ORDER - 1;
+/**
+ * The fewest keys a node that is not the root may hold.
+ *
+ * One, at this order, and it has to be: an internal node that merges takes its
+ * parent's separator down with it, so the merged node holds `2 * MIN_KEYS`
+ * keys and that has to fit in `MAX_KEYS`. A leaf merge is cheaper - the
+ * separator is a signpost, not data, so it is simply dropped - but the two
+ * share a bound for the sake of having one rule rather than two.
+ */
+const MIN_KEYS = Math.ceil(ORDER / 2) - 1;
 
 interface Node {
   readonly id: NodeId;
@@ -43,6 +53,12 @@ interface Node {
   readonly keys: readonly number[];
   readonly children: readonly NodeId[];
   readonly origin: number;
+}
+
+/** A node's contents before it is allocated: what a deletion passes upward. */
+interface Contents {
+  readonly keys: readonly number[];
+  readonly children: readonly NodeId[];
 }
 
 type Inserted =
@@ -54,12 +70,24 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Insert keys in the order given, producing version 0.',
     complexity: 'O(n log n)',
+    space: 'O(n)',
     params: [{ name: 'keys', kind: 'int-list' }],
   },
   {
     name: 'insert',
     summary: 'Add a key to its leaf, producing a new version.',
     complexity: 'O(log n)',
+    space: 'O(log n)',
+    params: [
+      { name: 'version', kind: 'version' },
+      { name: 'key', kind: 'int' },
+    ],
+  },
+  {
+    name: 'erase',
+    summary: 'Remove a key from its leaf, borrowing or merging to refill it.',
+    complexity: 'O(log n)',
+    space: 'O(log n)',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'key', kind: 'int' },
@@ -144,6 +172,8 @@ class Instance implements PluginInstance {
   #roots: NodeId[] = [];
   #next = 0;
   #splits = 0;
+  #borrows = 0;
+  #merges = 0;
   /** The leaf chain as it currently stands: from -> next. */
   #chain = new Map<NodeId, NodeId>();
 
@@ -152,6 +182,8 @@ class Instance implements PluginInstance {
     this.#roots = [];
     this.#next = 0;
     this.#splits = 0;
+    this.#borrows = 0;
+    this.#merges = 0;
     this.#chain = new Map();
   }
 
@@ -159,6 +191,7 @@ class Instance implements PluginInstance {
     switch (cmd.name) {
       case 'build': return this.#build(getIntList(cmd, 'keys'));
       case 'insert': return this.#insert(getVersion(cmd, 'version'), getInt(cmd, 'key'));
+      case 'erase': return this.#erase(getVersion(cmd, 'version'), getInt(cmd, 'key'));
       case 'find': return this.#find(getVersion(cmd, 'version'), getInt(cmd, 'key'));
       case 'range': return this.#range(getVersion(cmd, 'version'), getInt(cmd, 'lo'), getInt(cmd, 'hi'));
       case 'compare': return this.#compare(getVersion(cmd, 'a'), getVersion(cmd, 'b'));
@@ -197,6 +230,11 @@ class Instance implements PluginInstance {
       role: leaf ? 'leaf' : 'internal',
       slot: `${leaf ? 'l' : 'i'}${keys[0] ?? 0}`,
       origin,
+      // A search tree reads left to right by key, whatever its shape. This
+      // has to be in the log, not only in `getStructure`: the picture is
+      // replayed from the log, and layout takes its indexed path only when
+      // every node declares an order.
+      order: keys[0] ?? 0,
     });
     children.forEach((child, i) => {
       events.push({ kind: 'PointerSet', from: id, slot: `c${i}`, to: child });
@@ -275,6 +313,122 @@ class Instance implements PluginInstance {
       key: keys[mid] as number,
       right: this.#alloc(keys.slice(mid + 1), children.slice(mid + 1), origin, events),
     };
+  }
+
+  /* ── Deletion ────────────────────────────────────────────────────── */
+
+  /**
+   * Make child `i` legal again, and hand back what its parent now holds.
+   *
+   * The same three outcomes as any B-tree - already big enough, borrow, merge -
+   * but a B+ tree splits them two ways, because a separator here is a signpost
+   * rather than a key.
+   *
+   * At leaf level the separator never moves through the rotation: it is simply
+   * *recomputed* as the first key of whichever leaf is now on its right, and a
+   * leaf merge drops it altogether, since the two leaves' keys are already in
+   * order and nothing has to sit between them. One level up the separator is
+   * the only thing that moves, exactly as in a B-tree.
+   *
+   * The short child arrives as contents rather than a node, so nothing is
+   * allocated that a borrow or a merge then replaces.
+   */
+  #repair(
+    keys: readonly number[], children: readonly NodeId[], i: number,
+    child: Contents, origin: number, events: SimEvent[],
+  ): Contents {
+    if (child.keys.length >= MIN_KEYS) {
+      const id = this.#alloc(child.keys, child.children, origin, events);
+      const next = [...children];
+      next[i] = id;
+      return { keys, children: next };
+    }
+
+    const leftId = i > 0 ? children[i - 1] : undefined;
+    const rightId = i + 1 < children.length ? children[i + 1] : undefined;
+    const left = leftId === undefined ? undefined : this.#get(leftId);
+    const right = rightId === undefined ? undefined : this.#get(rightId);
+    const leaf = child.children.length === 0;
+
+    if (left !== undefined && left.keys.length > MIN_KEYS) {
+      this.#borrows += 1;
+      const moved = left.keys[left.keys.length - 1] as number;
+      const newLeft = this.#alloc(
+        left.keys.slice(0, -1),
+        leaf ? [] : left.children.slice(0, -1), origin, events);
+      const newChild = leaf
+        ? this.#alloc([moved, ...child.keys], [], origin, events)
+        : this.#alloc(
+          [keys[i - 1] as number, ...child.keys],
+          [left.children[left.children.length - 1] as NodeId, ...child.children], origin, events);
+      const nextKeys = [...keys];
+      // At leaf level the separator is whatever the right leaf now starts
+      // with, which is the key that just moved across.
+      nextKeys[i - 1] = moved;
+      const nextChildren = [...children];
+      nextChildren[i - 1] = newLeft;
+      nextChildren[i] = newChild;
+      return { keys: nextKeys, children: nextChildren };
+    }
+
+    if (right !== undefined && right.keys.length > MIN_KEYS) {
+      this.#borrows += 1;
+      const moved = right.keys[0] as number;
+      const newChild = leaf
+        ? this.#alloc([...child.keys, moved], [], origin, events)
+        : this.#alloc(
+          [...child.keys, keys[i] as number],
+          [...child.children, right.children[0] as NodeId], origin, events);
+      const newRight = this.#alloc(
+        right.keys.slice(1),
+        leaf ? [] : right.children.slice(1), origin, events);
+      const nextKeys = [...keys];
+      // Leaf: the separator becomes what is left at the front of the right
+      // leaf. Internal: the separator is the key that rose out of it.
+      nextKeys[i] = leaf ? (right.keys[1] as number) : moved;
+      const nextChildren = [...children];
+      nextChildren[i] = newChild;
+      nextChildren[i + 1] = newRight;
+      return { keys: nextKeys, children: nextChildren };
+    }
+
+    this.#merges += 1;
+    const j = i > 0 ? i - 1 : i;
+    const sibling = this.#get(children[j === i ? i + 1 : j] as NodeId);
+    const a: Contents = j === i ? child : { keys: sibling.keys, children: sibling.children };
+    const b: Contents = j === i ? { keys: sibling.keys, children: sibling.children } : child;
+    const merged = leaf
+      // The separator is dropped: the two leaves' keys already run in order.
+      ? this.#alloc([...a.keys, ...b.keys], [], origin, events)
+      : this.#alloc(
+        [...a.keys, keys[j] as number, ...b.keys],
+        [...a.children, ...b.children], origin, events);
+    return {
+      keys: [...keys.slice(0, j), ...keys.slice(j + 1)],
+      children: [...children.slice(0, j), merged, ...children.slice(j + 2)],
+    };
+  }
+
+  /**
+   * What this node holds once `key` is gone from its subtree.
+   *
+   * Every key lives in a leaf, so the removal itself always happens at the
+   * bottom and the whole of the work on the way back up is refilling what it
+   * emptied. A separator equal to the removed key is left exactly where it is:
+   * it is a signpost saying "everything from here rightwards", and that stays
+   * true of a key that is no longer there.
+   */
+  #eraseShape(id: NodeId, key: number, origin: number, events: SimEvent[]): Contents {
+    const node = this.#get(id);
+    events.push({ kind: 'NodeVisited', node: id });
+
+    if (this.#isLeaf(node)) {
+      return { keys: node.keys.filter((k) => k !== key), children: [] };
+    }
+
+    const i = branchFor(node.keys, key);
+    const below = this.#eraseShape(node.children[i] as NodeId, key, origin, events);
+    return this.#repair(node.keys, node.children, i, below, origin, events);
   }
 
   /**
@@ -362,6 +516,55 @@ class Instance implements PluginInstance {
         version, key, allocated: this.#nodes.size - before,
         splits: this.#splits, height: this.#heightOf(newRoot),
         leaves: this.#leaves(newRoot).length,
+      },
+      events,
+      statsDelta: {
+        versions: 1, updates: 1,
+        nodesAllocated: this.#nodes.size - before,
+        height: this.#heightOf(newRoot),
+      },
+    };
+  }
+
+  #erase(v: number, key: number): OperationResult {
+    const root = this.#roots[v];
+    if (root === undefined) {
+      return failed(err('UNKNOWN_VERSION', `Version v${v} does not exist.`, this.#available()));
+    }
+    if (!this.#descend(root, key, []).keys.includes(key)) {
+      return failed(err('PRECONDITION_FAILED', `Key ${key} is not in v${v}.`,
+        `v${v} holds: ${this.#keysOf(root).join(', ') || 'nothing'}`));
+    }
+
+    const events: SimEvent[] = [];
+    const version = this.#roots.length;
+    const before = this.#nodes.size;
+    this.#borrows = 0;
+    this.#merges = 0;
+
+    const shape = this.#eraseShape(root, key, version, events);
+    /*
+     * The one place a B+ tree gets shorter: a root with no separators left is
+     * not dividing anything, and its only child is the tree. Allocating it and
+     * then dropping it would strand a node, so it is never allocated.
+     */
+    const shrank = shape.keys.length === 0 && shape.children.length === 1;
+    const newRoot = shrank
+      ? shape.children[0] as NodeId
+      : this.#alloc(shape.keys, shape.children, version, events);
+    this.#commit(newRoot, version, events);
+
+    return {
+      ok: true,
+      value: {
+        version, key,
+        size: this.#keysOf(newRoot).length,
+        allocated: this.#nodes.size - before,
+        borrows: this.#borrows,
+        merges: this.#merges,
+        height: this.#heightOf(newRoot),
+        leaves: this.#leaves(newRoot).length,
+        shrank,
       },
       events,
       statsDelta: {

@@ -122,6 +122,8 @@ class Instance implements PluginInstance {
   #aloneAt = new Map<number, NodeId>();
   /** Pointer changes for the operation in flight. */
   #pending: SimEvent[] = [];
+  /** What the log has already said about each entry's tree, so only changes are emitted. */
+  #group = new Map<NodeId, number>();
   #next = 0;
 
   constructor(rng: Rng) {
@@ -134,6 +136,7 @@ class Instance implements PluginInstance {
     this.#edgeAt = new Map();
     this.#aloneAt = new Map();
     this.#pending = [];
+    this.#group = new Map();
     this.#next = 0;
   }
 
@@ -303,6 +306,30 @@ class Instance implements PluginInstance {
     this.#aloneAt.delete(v);
     this.#nodes.delete(alone);
     events.push({ kind: 'NodeDeleted', node: alone });
+  }
+
+  /**
+   * Publish which tree each entry now belongs to.
+   *
+   * The colour of a node here *is* the answer to `connected`, so it cannot be
+   * something only `getStructure` knows: the picture is replayed from the log,
+   * and a group the log never mentions is a group nobody ever sees. Linking
+   * two trees recolours one of them wholesale and cutting one splits its
+   * colour in two, so the set is recomputed after every change and only the
+   * entries that actually moved are written out.
+   */
+  #regroup(events: SimEvent[]): void {
+    const now = new Map<NodeId, number>();
+    this.#roots().forEach((root, index) => {
+      for (const id of this.#inOrder(root)) now.set(id, index);
+    });
+    for (const [id, group] of now) {
+      if (this.#group.get(id) === group) continue;
+      events.push({ kind: 'NodeUpdated', node: id, group });
+    }
+    // Entries that no longer exist were deleted by this same operation, so
+    // forgetting them here keeps the map from growing without bound.
+    this.#group = now;
   }
 
   #roots(): NodeId[] {
@@ -492,6 +519,7 @@ class Instance implements PluginInstance {
       else this.#sequence(order, events);
     }
 
+    this.#regroup(events);
     const roots = this.#roots();
     events.push({ kind: 'RootsSet', roots });
 
@@ -543,6 +571,7 @@ class Instance implements PluginInstance {
     const back = this.#occurrence(a, b, events);
     this.#merge(this.#merge(this.#merge(tourA, forward), tourB), back);
 
+    this.#regroup(events);
     const roots = this.#roots();
     events.push({ kind: 'RootsSet', roots });
     return {
@@ -591,6 +620,7 @@ class Instance implements PluginInstance {
       if ((this.#adjacent.get(v) as Set<number>).size === 0) this.#standAlone(v, events);
     }
 
+    this.#regroup(events);
     const roots = this.#roots();
     events.push({ kind: 'RootsSet', roots });
     return {

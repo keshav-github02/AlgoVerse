@@ -137,6 +137,106 @@ check('off is not dim: they are different classes', (() => {
 check('motion is dropped when the reader asks for it',
   SCENE_STYLES.includes('prefers-reduced-motion'));
 
+/* ── Nothing is said by colour alone ───────────────────────────────── */
+
+console.log('\nredundant encoding');
+
+check('a scene with several generations marks them without colour', (() => {
+  // graph(6) gives origins 0,1,2,0,1,2 - so the pips have to be there, and
+  // there have to be as many of them as the counts add up to.
+  const marked = renderScene(scene);
+  const pips = (marked.match(/class="av-pip"/g) ?? []).length;
+  const expected = scene.nodes.reduce((sum, p) => sum + (p.node.origin % 6) + 1, 0);
+  return pips === expected && pips > 0;
+})(), 'one pip per generation, counted');
+
+check('and a scene with only one generation is left unmarked', (() => {
+  const flat = layout({
+    layout: 'tree', roots: [0 as NodeId],
+    nodes: [0, 1].map((i) => ({
+      id: i as NodeId, label: `n${i}`, value: i, role: 'leaf',
+      depth: i, slot: `s${i}`, origin: 0,
+    })),
+    edges: [{ from: 0 as NodeId, to: 1 as NodeId, slot: 'c', reused: false }],
+  });
+  return !renderScene(flat).includes('av-pip');
+})(), 'a pip saying nothing is noise');
+
+check('a partition is marked the same way a generation is', (() => {
+  const grouped = layout({
+    layout: 'tree', roots: [0 as NodeId],
+    nodes: [0, 1].map((i) => ({
+      id: i as NodeId, label: `n${i}`, value: i, role: 'leaf',
+      depth: i, slot: `s${i}`, origin: 0, group: i,
+    })),
+    edges: [{ from: 0 as NodeId, to: 1 as NodeId, slot: 'c', reused: false }],
+  });
+  const out = renderScene(grouped);
+  return out.includes('av-pip') && out.includes('group 0') && out.includes('group 1');
+})(), 'which chain or component, in words as well as hue');
+
+check('the accessible name carries the generation too',
+  renderScene(scene).includes('from generation 1'));
+
+check('and says when a node has been visited', (() => {
+  const lit = renderScene(scene, { highlight: [0 as NodeId] });
+  return lit.includes(', visited') && !renderScene(scene).includes(', visited');
+})());
+
+check('a reused pointer is dashed as well as tinted',
+  SCENE_STYLES.includes('.av-edge.av-reused') && SCENE_STYLES.includes('stroke-dasharray'));
+
+/* ── The list the picture claims to be ─────────────────────────────── */
+
+console.log('');
+console.log('accessibility tree');
+
+check('every node is a list item', (() => {
+  const items = (svg.match(/role="listitem"/g) ?? []).length;
+  return items === scene.nodes.length;
+})(), `${scene.nodes.length} items`);
+
+check('nothing unlabelled stands between the list and its items', (() => {
+  /*
+   * `list` and `listitem` have to be a parent and child pair in the
+   * accessibility tree. The four wrapper groups sit between them in the
+   * document, so each has to be presentational or the list reads as empty.
+   */
+  const wrappers = svg.match(/<g class="av-(edges|arrows|weights|nodes)"[^>]*>/g) ?? [];
+  return wrappers.length === 4 && wrappers.every((w) => w.includes('role="presentation"'));
+})());
+
+check('an empty picture is not an empty list', (() => {
+  // A list with no items is invalid; with nothing to list, it is an image.
+  const empty = renderScene(layout({ layout: 'tree', nodes: [], edges: [], roots: [] }));
+  return empty.includes('role="img"') && !empty.includes('role="list"');
+})());
+
+check('every node carries a descriptive name', (() => {
+  const labels = svg.match(/aria-label="[^"]+"/g) ?? [];
+  // One for the svg itself, one per node.
+  return labels.length === scene.nodes.length + 1;
+})());
+
+check('a focused node is visible as a shape, not only a colour',
+  SCENE_STYLES.includes(':focus-visible') && SCENE_STYLES.includes('stroke-dasharray: 5 2.5'));
+
+/* ── The camera frames what it is asked to ─────────────────────────── */
+
+console.log('');
+console.log('framing');
+
+check('without a camera the whole scene is framed',
+  renderScene(scene).includes(`viewBox="0 0 ${Math.round(scene.width * 100) / 100} `
+    + `${Math.round(scene.height * 100) / 100}"`));
+
+check('with one, the camera decides the frame', (() => {
+  const framed = renderScene(scene, {}, {
+    camera: { x: 100, y: 50, zoom: 2 }, viewport: { width: 200, height: 100 },
+  });
+  return framed.includes('viewBox="50 25 100 50"');
+})(), 'the same function the application calls');
+
 /* ── The renderer knows nothing about algorithms ───────────────────── */
 
 console.log('\nvocabulary');

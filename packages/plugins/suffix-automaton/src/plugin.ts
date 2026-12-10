@@ -64,6 +64,7 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Read a word one letter at a time, splitting states when they stop agreeing.',
     complexity: 'O(n)',
+    space: 'O(n)',
     params: [{ name: 'text', kind: 'word' }],
   },
   {

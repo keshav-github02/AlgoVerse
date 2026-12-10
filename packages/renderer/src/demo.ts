@@ -55,6 +55,21 @@ import { suffixArray } from '@algoverse/plugin-suffix-array';
 import { zAlgorithm } from '@algoverse/plugin-z-algorithm';
 
 /**
+ * Layout problems found while generating.
+ *
+ * These are the only thing in the repository that notices a layout with no
+ * place for an edge the algorithm actually drew, so they are a result, not a
+ * remark: the process exits non-zero with them outstanding. Printing and
+ * carrying on made `pnpm demo` a step in CI that could not fail, which is to
+ * say not a step in CI at all.
+ */
+const warnings: string[] = [];
+const warn = (message: string): void => {
+  warnings.push(message);
+  console.log(`  WARN ${message}`);
+};
+
+/**
  * One step is not a picture, it is a membership: which nodes and edges are
  * there, and which have been visited. The picture is drawn once.
  */
@@ -137,7 +152,7 @@ function drive(
     }
   }
   if (retargeted.size > 0) {
-    console.log(`  WARN ${plugin.meta.name}: ${retargeted.size} slots are retargeted, so one ` +
+    warn(`${plugin.meta.name}: ${retargeted.size} slots are retargeted, so one ` +
       `element has to stand for two edges`);
   }
 
@@ -185,7 +200,7 @@ function drive(
     });
   }
   if (undrawable.size > 0) {
-    console.log(`  WARN ${plugin.meta.name}: ${undrawable.size} edges exist at some step but are ` +
+    warn(`${plugin.meta.name}: ${undrawable.size} edges exist at some step but are ` +
       `not in the union layout, so they can never be drawn`);
   }
 
@@ -391,3 +406,11 @@ mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, page, 'utf8');
 console.log(`wrote ${out}`);
 for (const p of panels) console.log(`  ${p.heading}: ${p.steps.length} steps · ${p.caption}`);
+
+if (warnings.length > 0) {
+  console.log(`\n${warnings.length} layout problem${warnings.length === 1 ? '' : 's'}:`);
+  for (const w of warnings) console.log(`  ${w}`);
+  console.log('\nThe page was still written - look at it. Each of these is an edge the');
+  console.log('algorithm draws and the layout has nowhere to put.');
+  process.exitCode = 1;
+}

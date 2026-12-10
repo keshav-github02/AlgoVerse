@@ -170,18 +170,16 @@ export class Session {
     this.#bump();
   }
 
-  reset(): void {
-    this.#instance.reset();
-    this.#timeline = new Timeline();
-    this.#events = [];
-    this.#commands = [];
-    this.#script = [];
-    this.#history = [];
-    this.#stats = ZERO_STATS;
-    this.#relayout();
-    // Playback holds the old timeline, so the caller replaces the session.
-    this.#bump();
-  }
+  /*
+   * There is deliberately no `reset()` here.
+   *
+   * There was one, and it was a trap: it cleared the history, the script and
+   * the statistics but left `playback` bound to the discarded timeline, so a
+   * reset session reported itself empty while the canvas kept drawing the
+   * structure it said it did not have. Nothing called it. Resetting is done by
+   * building a new `Session`, which is one line at the call site and cannot be
+   * half-done - see the `epoch` counter in `App.tsx`.
+   */
 
   /**
    * Layout runs over every node that ever existed, not the current frame.

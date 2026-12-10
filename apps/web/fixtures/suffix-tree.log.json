@@ -1,0 +1,353 @@
+{
+  "plugin": "suffix-tree",
+  "why": "edges whose labels change as the structure is built",
+  "script": [
+    "build abcabc",
+    "repeated"
+  ],
+  "marks": [
+    {
+      "index": 41,
+      "label": "build abcabc"
+    },
+    {
+      "index": 52,
+      "label": "repeated"
+    }
+  ],
+  "events": [
+    {
+      "kind": "NodeAllocated",
+      "node": 0,
+      "value": 0,
+      "label": "·",
+      "role": "root",
+      "slot": "root",
+      "origin": 0
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 1,
+      "value": 0,
+      "label": "0",
+      "role": "suffix",
+      "slot": "s0",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "ca",
+      "to": 1,
+      "pointer": "child"
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 2,
+      "value": 1,
+      "label": "1",
+      "role": "suffix",
+      "slot": "s1",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "cb",
+      "to": 2,
+      "pointer": "child"
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 3,
+      "value": 2,
+      "label": "2",
+      "role": "suffix",
+      "slot": "s2",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "cc",
+      "to": 3,
+      "pointer": "child"
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 4,
+      "value": 3,
+      "label": "abc",
+      "role": "branch",
+      "slot": "b4",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "ca",
+      "to": 4,
+      "pointer": "child"
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 5,
+      "value": 3,
+      "label": "3",
+      "role": "suffix",
+      "slot": "s3",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 4,
+      "slot": "c$",
+      "to": 5,
+      "pointer": "child"
+    },
+    {
+      "kind": "PointerSet",
+      "from": 4,
+      "slot": "ca",
+      "to": 1,
+      "pointer": "child"
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 2
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 6,
+      "value": 2,
+      "label": "bc",
+      "role": "branch",
+      "slot": "b6",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "cb",
+      "to": 6,
+      "pointer": "child"
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 7,
+      "value": 4,
+      "label": "4",
+      "role": "suffix",
+      "slot": "s4",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 6,
+      "slot": "c$",
+      "to": 7,
+      "pointer": "child"
+    },
+    {
+      "kind": "PointerSet",
+      "from": 6,
+      "slot": "ca",
+      "to": 2,
+      "pointer": "child"
+    },
+    {
+      "kind": "PointerSet",
+      "from": 4,
+      "slot": "link",
+      "to": 6,
+      "pointer": "link",
+      "directed": true,
+      "weight": 2
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 3
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 8,
+      "value": 1,
+      "label": "c",
+      "role": "branch",
+      "slot": "b8",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "cc",
+      "to": 8,
+      "pointer": "child"
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 9,
+      "value": 5,
+      "label": "5",
+      "role": "suffix",
+      "slot": "s5",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 8,
+      "slot": "c$",
+      "to": 9,
+      "pointer": "child"
+    },
+    {
+      "kind": "PointerSet",
+      "from": 8,
+      "slot": "ca",
+      "to": 3,
+      "pointer": "child"
+    },
+    {
+      "kind": "PointerSet",
+      "from": 6,
+      "slot": "link",
+      "to": 8,
+      "pointer": "link",
+      "directed": true,
+      "weight": 1
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 10,
+      "value": 6,
+      "label": "6",
+      "role": "suffix",
+      "slot": "s6",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "c$",
+      "to": 10,
+      "pointer": "child"
+    },
+    {
+      "kind": "PointerSet",
+      "from": 8,
+      "slot": "link",
+      "to": 0,
+      "pointer": "link",
+      "directed": true,
+      "weight": 0
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 1,
+      "label": "abc$",
+      "value": 0
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 2,
+      "label": "abc$",
+      "value": 1
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 3,
+      "label": "abc$",
+      "value": 2
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 5,
+      "label": "$",
+      "value": 3
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 7,
+      "label": "$",
+      "value": 4
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 9,
+      "label": "$",
+      "value": 5
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 10,
+      "label": "$",
+      "value": 6
+    },
+    {
+      "kind": "RootsSet",
+      "roots": [
+        0
+      ]
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 0
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 2
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 3
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 4
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 5
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 6
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 7
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 8
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 9
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 10
+    }
+  ]
+}

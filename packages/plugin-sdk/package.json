@@ -8,5 +8,8 @@
   },
   "dependencies": {
     "@algoverse/core": "workspace:*"
+  },
+  "scripts": {
+    "check": "node src/sdk.check.ts"
   }
 }

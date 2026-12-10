@@ -401,6 +401,67 @@ for (const plugin of PLUGINS) {
   );
 }
 
+console.log('');
+console.log('measured memory');
+
+/*
+ * The other half of the pair deviation 8 describes: a declared bound and a
+ * measured one, for the resource a persistent structure actually trades in.
+ * Only the commands that write anything have a curve - a query allocates
+ * nothing, and a row of zeros fits every class equally.
+ */
+let spaceChecked = 0;
+for (const plugin of PLUGINS) {
+  const report = measurePlugin(plugin);
+  if (report === null || report.space === null) continue;
+  const space = report.space;
+  if (space.declaredGrowth === null) {
+    console.log(`  skip  ${plugin.meta.id}: ${report.command} writes ` +
+      `O(${space.bestFit.growth.label}) but declares no memory bound`);
+    continue;
+  }
+  spaceChecked += 1;
+  check(
+    `${plugin.meta.id}: ${report.command} writes ${space.declared ?? '?'}, ` +
+    `measures O(${space.bestFit.growth.label})`,
+    space.agrees,
+    space.declaredFit === null ? '' : `R² ${space.declaredFit.rSquared.toFixed(4)}`,
+  );
+}
+check('at least one structure measures what it writes', spaceChecked > 0,
+  `${spaceChecked} measured`);
+
+check('a command that writes nothing reports no memory curve', (() => {
+  // Every query here allocates nothing, and inventing a flat curve for it
+  // would be a confident claim about a measurement nobody made.
+  const tree = measurePlugin(segTree);
+  return tree !== null && tree.command === 'query' && tree.space === null;
+})());
+
+check('a declared memory bound reaches the command help', (() => {
+  const lines = PLUGINS.flatMap((p) => p.commands)
+    .filter((c) => c.space !== undefined).length;
+  return lines > 0;
+})(), `${PLUGINS.flatMap((p) => p.commands).filter((c) => c.space !== undefined).length} commands declare one`);
+
+console.log('');
+check('every benchmark runs every probe it asks for', (() => {
+  /*
+   * `skipped` above zero means a plugin's own benchmark no longer parses or no
+   * longer executes against it - a setup command that was renamed, a probe
+   * that walks off the end of a structure it used to fit. The curve still
+   * draws, from fewer points, and looks exactly like a real measurement. This
+   * is the only thing that notices.
+   */
+  const broken = PLUGINS
+    .map((p) => ({ id: p.meta.id, report: measurePlugin(p) }))
+    .filter((r) => (r.report?.skipped ?? 0) > 0);
+  if (broken.length > 0) {
+    console.log(`        ${broken.map((b) => `${b.id}: ${b.report?.skipped ?? 0}`).join(', ')}`);
+  }
+  return broken.length === 0;
+})(), `${PLUGINS.length} benchmarks, nothing skipped`);
+
 check('measurement is deterministic', (() => {
   const a = measurePlugin(PLUGINS[0] as typeof PLUGINS[number]);
   const b = measurePlugin(PLUGINS[0] as typeof PLUGINS[number]);

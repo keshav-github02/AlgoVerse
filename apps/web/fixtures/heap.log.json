@@ -1,0 +1,220 @@
+{
+  "plugin": "heap",
+  "why": "nodes that are positions rather than values",
+  "script": [
+    "build [5 3 8 1]",
+    "push 0",
+    "pop"
+  ],
+  "marks": [
+    {
+      "index": 18,
+      "label": "build [5 3 8 1]"
+    },
+    {
+      "index": 26,
+      "label": "push 0"
+    },
+    {
+      "index": 35,
+      "label": "pop"
+    }
+  ],
+  "events": [
+    {
+      "kind": "NodeAllocated",
+      "node": 0,
+      "value": 5,
+      "label": "h[0]",
+      "role": "entry",
+      "depth": 0,
+      "slot": "i0",
+      "origin": 0
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 1,
+      "value": 3,
+      "label": "h[1]",
+      "role": "entry",
+      "depth": 1,
+      "slot": "i1",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "left",
+      "to": 1
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 2,
+      "value": 8,
+      "label": "h[2]",
+      "role": "entry",
+      "depth": 1,
+      "slot": "i2",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 0,
+      "slot": "right",
+      "to": 2
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 3,
+      "value": 1,
+      "label": "h[3]",
+      "role": "entry",
+      "depth": 2,
+      "slot": "i3",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 1,
+      "slot": "left",
+      "to": 3
+    },
+    {
+      "kind": "RootsSet",
+      "roots": [
+        0
+      ]
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 3
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 1,
+      "value": 1
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 3,
+      "value": 3
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 2
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 0,
+      "value": 1
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 1,
+      "value": 5
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 3
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 1,
+      "value": 3
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 3,
+      "value": 5
+    },
+    {
+      "kind": "NodeAllocated",
+      "node": 4,
+      "value": 0,
+      "label": "h[4]",
+      "role": "entry",
+      "depth": 2,
+      "slot": "i4",
+      "origin": 0
+    },
+    {
+      "kind": "PointerSet",
+      "from": 1,
+      "slot": "right",
+      "to": 4
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 1,
+      "value": 0
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 4,
+      "value": 3
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 0
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 0,
+      "value": 0
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 1,
+      "value": 1
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 0
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 0,
+      "value": 3
+    },
+    {
+      "kind": "PointerSet",
+      "from": 1,
+      "slot": "right",
+      "to": null
+    },
+    {
+      "kind": "NodeDeleted",
+      "node": 4
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 1
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 2
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 0,
+      "value": 1
+    },
+    {
+      "kind": "NodeUpdated",
+      "node": 1,
+      "value": 3
+    },
+    {
+      "kind": "NodeVisited",
+      "node": 3
+    }
+  ]
+}

@@ -61,6 +61,7 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'build',
     summary: 'Open an empty tree over an inclusive range of x.',
     complexity: 'O(1)',
+    space: 'O(log n)',
     params: [
       { name: 'lo', kind: 'int' },
       { name: 'hi', kind: 'int' },
@@ -70,6 +71,7 @@ const COMMANDS: readonly CommandSpec[] = [
     name: 'add',
     summary: 'Add the line y = m*x + c, producing a new version.',
     complexity: 'O(log n)',
+    space: 'O(log n)',
     params: [
       { name: 'version', kind: 'version' },
       { name: 'm', kind: 'int' },

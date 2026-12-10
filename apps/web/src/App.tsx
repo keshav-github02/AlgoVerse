@@ -129,6 +129,12 @@ export function App(): JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.target instanceof HTMLInputElement) return;
+      /*
+       * A node on the canvas handles its own arrows, to walk the structure.
+       * Its React handler cannot stop this one - the listener is on `window`,
+       * above the React root - so the check has to be here.
+       */
+      if (e.target instanceof Element && e.target.closest('[data-node]') !== null) return;
       // Stepping forward in a quiz would read out the answer.
       if (mode === 'quiz') return;
       if (e.key === ' ') { e.preventDefault(); playback.toggle(); }
@@ -225,8 +231,11 @@ export function App(): JSX.Element {
                 <li key={c.name}>
                   <div className="text-[var(--text)]">{usage(c)}</div>
                   <div className="text-[var(--faint)]">{c.summary}</div>
-                  {c.complexity !== undefined && (
-                    <div className="text-[var(--accent)]">{c.complexity}</div>
+                  {(c.complexity !== undefined || c.space !== undefined) && (
+                    <div className="text-[var(--accent)]">
+                      {c.complexity ?? ''}
+                      {c.space === undefined ? '' : `${c.complexity === undefined ? '' : ' · '}${c.space} written`}
+                    </div>
                   )}
                 </li>
               ))}
@@ -291,7 +300,7 @@ export function App(): JSX.Element {
                 </label>
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto p-3">
+            <div className="min-h-0 flex-1 overflow-hidden p-3">
               {mode === 'complexity' ? (
                 <Complexity report={report} pluginName={plugin.meta.name} />
               ) : mode === 'challenge' && challenge !== null ? (

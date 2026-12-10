@@ -44,6 +44,12 @@ export function Complexity({ report, pluginName }: Props): JSX.Element {
 
   return (
     <div className="flex h-full flex-col gap-3">
+      {report.skipped > 0 && (
+        <p role="status" className="font-mono text-[11px] text-[var(--bad)]">
+          {report.skipped} of this structure&rsquo;s benchmark probes did not run, so the curve
+          below is drawn from fewer points than it asked for.
+        </p>
+      )}
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img"
         aria-label={`${pluginName}: measured cost of ${report.command} against its declared complexity`}>
         {/* Grid and y axis */}
@@ -140,6 +146,39 @@ export function Complexity({ report, pluginName }: Props): JSX.Element {
         </span>
       </div>
 
+      {/*
+        * Memory, measured the same way and reported in the same breath.
+        * For a persistent structure this is the headline: a write that costs
+        * O(log n) new nodes is sharing everything else, which is the whole
+        * reason the structure exists. A command that allocates nothing has no
+        * row here at all rather than a flat line that fits every curve.
+        */}
+      {report.space !== null && (
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 border-t border-[var(--line)] pt-3 text-xs">
+          <span className="text-[var(--dim)]">
+            and <span className="text-[var(--text)]">writes</span>{' '}
+            <code className="font-mono text-[var(--text)]">{report.space.declared ?? 'nothing declared'}</code>
+          </span>
+          <span className="text-[var(--dim)]">
+            allocations look like{' '}
+            <code className="font-mono text-[var(--text)]">O({report.space.bestFit.growth.label})</code>
+          </span>
+          <span className="text-[var(--dim)]">
+            <span className="font-mono tabular-nums text-[var(--text)]">
+              {(report.space.samples[report.space.samples.length - 1]?.cost ?? 0).toFixed(1)}
+            </span>{' '}nodes at n ={' '}
+            {report.space.samples[report.space.samples.length - 1]?.n ?? 0}
+          </span>
+          {report.space.declaredGrowth !== null && (
+            <span className={report.space.agrees ? 'text-[var(--good)]' : 'text-[var(--bad)]'}>
+              {report.space.agrees
+                ? 'agrees with the declaration'
+                : 'disagrees with the declaration'}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* The numbers, so the chart is not the only way to read this */}
       <div className="overflow-x-auto">
         <table className="w-full border-collapse font-mono text-[11px] tabular-nums">
@@ -161,6 +200,14 @@ export function Complexity({ report, pluginName }: Props): JSX.Element {
                 <th scope="row" className="py-1 pr-3 text-left font-normal text-[var(--dim)]">curve</th>
                 {declaredFit.predicted.map((p, i) => (
                   <td key={i} className="px-2 py-1 text-right text-[var(--dim)]">{p.toFixed(1)}</td>
+                ))}
+              </tr>
+            )}
+            {report.space !== null && (
+              <tr className="border-t border-[var(--line)]">
+                <th scope="row" className="py-1 pr-3 text-left font-normal text-[var(--dim)]">written</th>
+                {report.space.samples.map((w) => (
+                  <td key={w.n} className="px-2 py-1 text-right text-[var(--text)]">{w.cost.toFixed(1)}</td>
                 ))}
               </tr>
             )}
